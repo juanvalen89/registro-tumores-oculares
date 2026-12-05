@@ -51,7 +51,9 @@ export function uploader(ctx, p, btnLabel) {
 /* ---------- inicio ---------- */
 export function vHome() {
   const q = norm(S.q), qd = q.replace(/\D/g, '');
-  let rows = P.filter(p => !q || [p.hc, full(p), p.dni, lesion(p).dx, lesion(p).loc].some(x => norm(x).includes(q)) || (qd.length > 3 && norm(p.dni).replace(/\D/g, '').includes(qd)));
+  // cada palabra buscada tiene que aparecer (en cualquier orden, sin importar comas ni acentos): "diaz ramiro" encuentra "DIAZ, Ramiro Ariel"
+  const toks = q.replace(/[^a-z0-9ñ ]/g, ' ').split(/\s+/).filter(Boolean);
+  let rows = P.filter(p => { if (!q) return true; const h = norm([p.hc, full(p), p.dni, p.nomOrig, p.hcOrig, lesion(p).dx, lesion(p).loc].join(' ')).replace(/[^a-z0-9ñ ]/g, ' '); return toks.every(t => h.includes(t)) || (qd.length > 3 && norm(p.dni).replace(/\D/g, '').includes(qd)) });
   const key = { hc: p => p.hc, nom: full, dni: p => p.dni, dx: p => (lesion(p).dx || '') + (lesion(p).loc || ''), ojo: p => lesion(p).ojo || '', ult: lastDate, med: p => lesion(p).medico || '' }[S.sort[0]];
   rows.sort((a, b) => String(key(a)).localeCompare(String(key(b)), 'es', { numeric: S.sort[0] == 'hc' }) * S.sort[1]);
   const PG = 50, pages = Math.max(1, Math.ceil(rows.length / PG)); if ((S.page || 0) >= pages) S.page = pages - 1; const pgRows = rows.slice((S.page || 0) * PG, ((S.page || 0) + 1) * PG);
