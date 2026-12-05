@@ -1,6 +1,6 @@
 // Arranque, inicio de sesión, navegación y acciones.
 import './style.css';
-import { $, $$, esc, fmt, fmtTs, today, tmpId, P, S, SP, TIPOS, EVT, LABEL, isAdmin, full, lesion, href, P_, imgName, imgFolder, recLabel, parseName, avNum } from './state.js';
+import { $, $$, esc, fmt, fmtTs, today, tmpId, P, S, SP, TIPOS, EVT, PERDIDO, LABEL, isAdmin, full, lesion, href, P_, imgName, imgFolder, recLabel, parseName, avNum } from './state.js';
 import * as db from './db.js';
 import { vImp, leerArchivo, importar, deshacer } from './importar.js';
 import { vHome, vPat, vRev, readF, upRows, art, linkOpts, drawChart, drawLines, ymaxAV, resText } from './views.js';
@@ -260,6 +260,12 @@ const act = {
   pg(b) { S.page = (S.page || 0) + +b.dataset.d; render(); scrollTo(0, 0) },
   cfmine() { cfResolve(true) }, cfdrop() { cfResolve(false) },
   logout() { db.signOut() }, reload() { start() }, refresh() { refresh() }, pw() { pwDialog() },
+  async perdido(b) {
+    const p = P_(b.dataset.p); if (!p || !confirm(`¿Marcar a ${full(p)} como pérdida de seguimiento (se atiende en otro lado)? Deja de aparecer en las alertas. Queda registrado como evento y se puede revertir desde Diagnóstico › Eventos.`)) return;
+    const n = { tipo: PERDIDO, val: 'Sí', fecha: today(), detalle: 'No volvió a la consulta; probablemente se atiende en otro lado (marcado desde alertas)' };
+    try { const e = p.evs.find(x => x.tipo == PERDIDO && !x.anulado); if (e) await db.updateRec('ev', e, { ...e, ...n }); else await db.insertRec('ev', p, n); say('Listo: ya no aparece en las alertas.') } catch (err) { say(err.conflict ? 'Otro usuario cambió este paciente. Actualizá los datos.' : err.message) }
+    render()
+  },
   async dbxconnect() { try { await db.dropboxIrAConectar() } catch (e) { say(e.message) } },
   impgo() { importar() }, async impver() { location.hash = 'inicio'; await start() }, impundo(b) { deshacer(b.dataset.id) },
   forgot() { vLogin('', 'reset') }, backlogin() { vLogin() }
