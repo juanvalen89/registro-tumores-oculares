@@ -1,0 +1,305 @@
+// Arranque, inicio de sesión, navegación y acciones.
+import './style.css';
+import { $, $$, esc, fmt, fmtTs, today, tmpId, P, S, SP, TIPOS, EVT, LABEL, isAdmin, full, lesion, href, P_, imgName, imgFolder, recLabel, parseName, avNum } from './state.js';
+import * as db from './db.js';
+import { vHome, vPat, vRev, readF, upRows, art, linkOpts, drawChart, drawLines, ymaxAV, resText } from './views.js';
+import { vStat, drawStat, drawKM, xlsxExport } from './stats.js';
+import { vNew, dupCheck, nwRead, nwValid, tlRun, nwSave } from './nuevo.js';
+
+const app = $('#app'), dlg = $('#dlg');
+const say = t => { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(say.t); say.t = setTimeout(() => e.classList.remove('on'), 5000) };
+
+/* ---------- sesión ---------- */
+function vLogin(msg = '', mode = 'in') {
+  document.body.classList.add('anon');
+  app.innerHTML = `<div class="login card"><h1>Registro de tumores oculares</h1><p class="mut">Acceso solo para el equipo médico.</p>${msg ? `<div class="${/enviamos|lista/.test(msg) ? 'warn' : 'err'}">${esc(msg)}</div>` : ''}
+  <form id="${mode == 'in' ? 'flogin' : 'freset'}"><div class="fld"><label for="lmail">Mail</label><input id="lmail" type="email" autocomplete="username" required></div>
+  ${mode == 'in' ? `<div class="fld"><label for="lpw">Contraseña</label><input id="lpw" type="password" autocomplete="current-password" required></div><div class="row" style="margin-top:14px"><button class="btn pri" type="submit">Entrar</button><span class="sp"></span><button class="btn ghost" type="button" data-act="forgot">Olvidé mi contraseña</button></div>` : `<p class="note">Te mandamos un mail con un enlace para elegir una contraseña nueva.</p><div class="row" style="margin-top:14px"><button class="btn pri" type="submit">Enviar enlace</button><button class="btn ghost" type="button" data-act="backlogin">Volver</button></div>`}</form></div>`
+}
+function pwDialog(forced) {
+  dlg.innerHTML = `<form class="dlg" id="fpw"><h2>${forced ? 'Elegí tu contraseña nueva' : 'Cambiar contraseña'}</h2><div class="fld" style="margin-top:10px"><label for="pw1">Contraseña nueva (10 caracteres o más)</label><input id="pw1" type="password" autocomplete="new-password" minlength="10" required></div><div class="fld" style="margin-top:10px"><label for="pw2">Repetila</label><input id="pw2" type="password" autocomplete="new-password" minlength="10" required></div><div id="pwerr"></div><div class="row" style="margin-top:14px"><span class="sp"></span>${forced ? '' : '<button class="btn" type="button" data-act="lbx">Cancelar</button>'}<button class="btn pri" type="submit">Guardar</button></div></form>`;
+  if (!dlg.open) dlg.showModal()
+}
+async function start() {
+  document.body.classList.remove('anon'); app.innerHTML = '<div class="empty">Cargando el registro…</div>';
+  try {
+    if (!await db.loadAll()) { document.body.classList.add('anon'); app.innerHTML = `<div class="login card"><h1>Usuario sin acceso</h1><p>Tu usuario existe pero no está habilitado en el registro. Pedile al administrador que lo active.</p><button class="btn" data-act="logout">Salir</button></div>`; return }
+  } catch (e) { app.innerHTML = `<div class="err">No se pudo cargar el registro: ${esc(e.message)}</div><button class="btn" data-act="reload">Reintentar</button>`; return }
+  $('#who').textContent = S.me.nombre + (isAdmin() ? ' · administrador' : '');
+  render(); db.dropboxEstado().then(() => { foot(); if (/imagenes|documentacion|nuevo/.test(location.hash) && !S.edit) render() });
+  if (S.recovery) { S.recovery = false; pwDialog(true) }
+}
+async function boot() {
+  if (!db.configurado) { document.body.classList.add('anon'); app.innerHTML = '<div class="login card"><h1>Falta configurar</h1><p>La app no tiene los datos de conexión con la base (VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY).</p></div>'; return }
+  db.sb.auth.onAuthStateChange((ev) => { if (ev == 'PASSWORD_RECOVERY') { S.recovery = true; if (S.cargado) pwDialog(true) } if (ev == 'SIGNED_OUT') { S.cargado = false; S.me = null; P.length = 0; vLogin() } });
+  const { data: { session } } = await db.sb.auth.getSession();
+  if (session) start(); else vLogin()
+}
+function foot() { $('#footinfo').innerHTML = S.cargado ? `Datos actualizados ${fmtTs(S.cargadoEn)} · Dropbox ${S.dropbox ? (S.dropbox.conectado ? 'conectado' : '<b>sin conectar</b>') : '…'}` : '' }
+async function refresh(silent) {
+  if (S.busy) return; S.busy = true;
+  try { await db.loadAll(); if (!silent) say('Datos actualizados.'); if (!S.edit && !S.nw) render() } catch (e) { if (!silent) say(e.message) } finally { S.busy = false }
+}
+let lastAct = Date.now();
+['click', 'keydown', 'pointermove'].forEach(e => addEventListener(e, () => lastAct = Date.now(), { passive: true }));
+setInterval(() => { if (S.me && Date.now() - lastAct > 60 * 60e3) { db.signOut(); vLogin('La sesión se cerró por inactividad.') } }, 60e3);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.cargado && !S.edit && !S.nw && !dlg.open && Date.now() - S.cargadoEn > 5 * 60e3) refresh(true) });
+
+/* ---------- render y navegación ---------- */
+let ro = null, audBusy = false;
+function cur() { const h = location.hash.slice(1) || 'inicio', m = h.match(/^p\/([\w-]+)\/(\w+)$/); return m ? { v: 'pat', id: m[1], p: P_(m[1]), tab: m[2] } : { v: h } }
+function render() {
+  if (!S.cargado) return; const c = cur(); if (ro) { ro.disconnect(); ro = null }
+  $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.r == (c.v == 'pat' ? 'inicio' : c.v)));
+  document.title = 'Registro de tumores oculares';
+  if (c.v == 'pat') {
+    if (!c.p) { app.innerHTML = '<div class="empty">Paciente no encontrado. <a href="#inicio">Volver al listado</a></div>'; return }
+    S.recent = [c.p.id, ...S.recent.filter(x => x != c.p.id)]; app.innerHTML = vPat(c.p, c.tab); document.title = full(c.p) + ' · Registro de tumores';
+    if (S.curPid != c.p.id) { S.curPid = c.p.id; openPatient(c.p.id) }
+    if (c.tab == 'datos' && !S.aud[c.p.id] && !audBusy) { audBusy = true; const id = c.p.id; db.loadAudit(id).then(a => { S.aud[id] = a.map(x => ({ ...x, cuandoF: fmtTs(x.cuando) })) }, () => { S.aud[id] = [] }).finally(() => { audBusy = false; if (cur().id == id && cur().tab == 'datos' && !S.edit) render() }) }
+    const p = c.p, dr = () => { drawChart(p); drawChart(p, 'chart2'); drawChart(p, 'chart3'); drawLines('chav', p, 'av', avNum, ymaxAV(p)); drawLines('chpio', p, 'pio', v => v && !isNaN(parseFloat(String(v).replace(',', '.'))) ? parseFloat(String(v).replace(',', '.')) : null) };
+    const figs = ['#fig', '#fig2', '#fig3', '#figav', '#figpio'].map(x => $(x)).filter(Boolean); if (figs.length) { ro = new ResizeObserver(dr); figs.forEach(f => ro.observe(f)) }
+  }
+  else { S.curPid = null; if (c.v == 'nuevo') app.innerHTML = vNew(); else if (c.v == 'revision') app.innerHTML = vRev(); else if (c.v == 'estadistica') { app.innerHTML = vStat(); if ($('#stfig')) { ro = new ResizeObserver(() => { drawStat(); drawKM() }); ro.observe($('#stfig')); $('#kmfig') && ro.observe($('#kmfig')) } } else app.innerHTML = vHome() }
+  if (c.v == 'pat' && S.edit) { const e = $('.edit'); e && e.scrollIntoView({ block: 'nearest' }) }
+  foot(); hydrate()
+}
+async function openPatient(id) {
+  db.logAccess(id);
+  // trae la última versión de la ficha por si otro médico la cambió
+  try { const before = JSON.stringify(P_(id)); await db.loadPatient(id); if (cur().id == id && !S.edit && !dlg.open && !S.upctx?.files.length && JSON.stringify(P_(id)) != before) render() } catch (e) { }
+}
+async function hydrate() {
+  if (!S.dropbox?.conectado) return;
+  const need = $$('img[data-dbx]').filter(e => !e.getAttribute('src')).map(e => e.dataset.dbx);
+  if (need.length) {
+    try { await db.loadThumbs(need) } catch (e) { return }
+    for (const e of $$('img[data-dbx]')) { const t = db.thumbOf(e.dataset.dbx); if (t && !e.getAttribute('src')) e.src = t; else if (t === null) e.outerHTML = '<span class="fileic">Sin vista previa</span>' }
+  }
+  for (const e of $$('img[data-full]')) if (!e.dataset.done) { e.dataset.done = 1; db.tempLink(e.dataset.dbx).then(l => { const i = new Image(); i.onload = () => { e.src = l }; i.src = l }, () => { }) }
+}
+let lastH = location.hash;
+addEventListener('hashchange', () => { const base = h => h.replace(/\/\w+$/, ''), keep = base(lastH) == base(location.hash); lastH = location.hash; if (!keep) { dropNew(); S.edit = null } S.open = null; render(); if (!keep) scrollTo(0, 0) });
+function dropNew() { for (const p of P) for (const k of ['trats', 'meds', 'cons', 'sist']) { const i = p[k].findIndex(o => o._new); if (i >= 0) p[k].splice(i, 1) } }
+
+/* ---------- guardar ---------- */
+const KL = { pac: 'Datos del paciente', les: 'Lesión', trat: 'Tratamiento', med: 'Medición', ev: 'Evento', cons: 'Consulta', eco: 'Ecografía', hal: 'Hallazgos ecográficos', sist: 'Estudio sistémico', img: 'Imagen' };
+function findRec(p, k, id) {
+  if (k == 'pac') return p;
+  if (k == 'ev' && String(id).startsWith('v-')) return { id, tipo: EVT[+id.slice(2)], _new: 1, _virtual: 1 };
+  return db.arrOf(p, k).find(o => o.id == id)
+}
+function alertIn(t) { const e = $('.edit') || $('.edit-host'); if (!e) { say(t); return } let b = $('.err', e); if (!b) { b = document.createElement('div'); b.className = 'err'; e.prepend(b) } b.textContent = t; b.scrollIntoView({ block: 'nearest' }) }
+function readForm(k) {
+  if (k == 'cons') { const n = { ...readF(SP.cons1, 'cons'), ...readF(SP.cons2, 'cons') }; SP.eyes.forEach(([e]) => n[e] = { od: $('#cons-' + e + '-od').value.trim(), oi: $('#cons-' + e + '-oi').value.trim() }); return n }
+  if (k == 'hal') return { hal: readF(SP.hal, 'hal') };
+  if (k == 'trat') return { ...readF(SP.trat, 'trat'), ...readF(SP.placa, 'trat') };
+  if (k == 'les') return { ...readF(SP.les, 'les'), ...readF(SP.fr, 'les') };
+  if (k == 'ev') return readF(SP.ev.slice(1), 'ev');
+  return readF(SP[k], k)
+}
+async function save(p, k, id, btn, forceN) {
+  const o = findRec(p, k, id); if (!o) return; const n = forceN || readForm(k);
+  if (k == 'cons' && !n.fecha) { alertIn('Falta la fecha de la consulta.'); return }
+  if (k == 'pac' && (!n.hc || !n.ape || !n.nom)) { alertIn('HC, apellido y nombres son obligatorios.'); return }
+  if (btn) btn.disabled = true;
+  try {
+    if (o._new) {
+      const extra = k == 'med' && n.fuente == 'Carga manual' ? { validada: true } : {};
+      if (k == 'ev') n.tipo = o.tipo;
+      await db.insertRec(k, p, n, extra);
+      if (!o._virtual) { const a = db.arrOf(p, k), i = a.indexOf(o); if (i >= 0) a.splice(i, 1) }
+    } else {
+      const patch = db.toDb(k, n, false); if (k == 'med' && !o.valid && n.fuente == 'Carga manual') patch.validada = true;
+      await db.updateRaw(k, o, patch)
+    }
+  } catch (e) { if (btn) btn.disabled = false; if (e.conflict) return conflict(p, k, o, n, e.current); alertIn(e.message); return }
+  S.edit = null; delete S.aud[p.id];
+  render(); say('Guardado.')
+}
+/* Otro médico guardó el mismo registro: mostrar las dos versiones y dejar elegir. */
+function conflict(p, k, o, n, current) {
+  if (!current) { alertIn('El registro ya no existe.'); return }
+  const kk = k == 'hal' ? 'eco' : k, mine = db.toDb(k, n, false), theirs = current, was = db.toDb(k, k == 'hal' ? { hal: o.hal } : o, false);
+  const keys = Object.keys(mine).filter(c => JSON.stringify(mine[c] ?? null) != JSON.stringify(theirs[c] ?? null));
+  const lab = c => { const cc = c.replace(/_([a-z])/g, (m, x) => x.toUpperCase()), e = c.match(/^(\w+)_(od|oi)$/); return e && SP.eyes.find(f => f[0] == e[1]) ? SP.eyes.find(f => f[0] == e[1])[1] + ' ' + e[2].toUpperCase() : LABEL(cc.replace(/^hal([A-Z])/, (m, x) => x.toLowerCase())) };
+  const show = v => v == null || v === '' ? '—' : v === true ? 'Sí' : v === false ? 'No' : /^\d{4}-\d\d-\d\d$/.test(v) ? fmt(v) : String(v);
+  S.cf = { p, k, o, n, current, kk };
+  dlg.innerHTML = `<div class="dlg"><h2>Otro médico modificó este registro</h2><p class="mut">${esc(S.users.find(u => u.id == current.modificado_por)?.nombre || 'Otro usuario')} lo guardó el ${esc(fmtTs(current.modificado_en))}, mientras lo editabas. No se guardó nada tuyo todavía.</p>
+  ${current.anulado_en ? '<div class="err">El registro fue anulado: tu cambio no se puede guardar.</div>' : keys.length ? `<div class="scroll"><table class="t"><thead><tr><th>Campo</th><th>Tu versión</th><th>Versión guardada</th></tr></thead><tbody>${keys.map(c => `<tr><td>${esc(lab(c))}${JSON.stringify(was[c] ?? null) == JSON.stringify(mine[c] ?? null) ? ' <span class="mut sm-t">(no lo tocaste)</span>' : ''}</td><td>${esc(show(mine[c]))}</td><td>${esc(show(theirs[c]))}</td></tr>`).join('')}</tbody></table></div>` : '<p>Las dos versiones quedaron iguales.</p>'}
+  <div class="row" style="margin-top:14px"><span class="sp"></span><button class="btn" data-act="cfdrop">Quedarme con la versión guardada</button>${current.anulado_en ? '' : '<button class="btn pri" data-act="cfmine">Guardar mis cambios encima</button>'}</div>
+  <p class="note">Si guardás encima, solo se pisan los campos que vos cambiaste; el resto queda como lo dejó el otro médico. Las dos versiones quedan en el historial.</p></div>`;
+  dlg.showModal()
+}
+async function cfResolve(mine) {
+  const { p, k, o, n, current, kk } = S.cf; dlg.close();
+  const was = db.toDb(k, k == 'hal' ? { hal: o.hal } : o, false), my = db.toDb(k, n, false);
+  const revs = o.revs, f = db.fromDb(kk, current); for (const x in o) if (!(x in f) && !Array.isArray(o[x])) delete o[x]; Object.assign(o, f); if (kk == 'cons') o.revs = revs || [];
+  if (!mine) { S.edit = null; render(); say('Quedó la versión guardada.'); return }
+  const patch = {}; for (const c in my) if (JSON.stringify(my[c] ?? null) != JSON.stringify(was[c] ?? null)) patch[c] = my[c];
+  try { if (Object.keys(patch).length) await db.updateRaw(k, o, patch); S.edit = null; render(); say('Cambios guardados.') }
+  catch (e) { if (e.conflict) return conflict(p, k, o, n, e.current); render(); say(e.message) }
+}
+function cancel(p) { if (p && S.edit) { const [k, id] = S.edit.split(':'), arr = { trat: p.trats, med: p.meds, cons: p.cons, sist: p.sist }[k]; if (arr) { const i = arr.findIndex(o => o.id == id && o._new); if (i >= 0) arr.splice(i, 1) } } S.edit = null; render() }
+
+/* ---------- imágenes y documentos ---------- */
+function curCtx() { return cur().v == 'nuevo' ? S.nw : S.upctx }
+async function addFiles(ctx, files) {
+  for (const file of files) {
+    let hash = ''; try { hash = await db.contentHash(file) } catch (e) { }
+    const pn = parseName(file.name, file.lastModified), ext = pn.ext || '.jpg';
+    let dup = ''; for (const p of P) { const x = p.imgs.find(i => i.hash && i.hash == hash && !i.anulado); if (x) { dup = `${full(p)} ${fmt(x.fecha)}`; break } }
+    if (!dup && ctx.files.some(f => f.hash == hash)) dup = 'otro archivo de esta carga';
+    const pid = ctx.pid && P_(ctx.pid); let vinc = ''; if (pid) { const c = pid.cons.find(c => c.fecha == pn.fecha && !c.anulado), e = pid.ecos.find(e => e.fecha == pn.fecha); vinc = pn.tipo == 'eco' && e ? 'eco:' + e.id : c ? 'cons:' + c.id : e ? 'eco:' + e.id : '' }
+    ctx.files.push({ file, orig: file.name, ext, hash, fecha: pn.fecha || today(), tipo: pn.tipo, ojo: pn.ojo, vinc, dup, src: file.type.startsWith('image/') ? URL.createObjectURL(file) : '' })
+  }
+  ctx.msg = ''; render()
+}
+async function saveImage(p, f) {
+  let m = f.existing;
+  if (!m) { const r = await db.dbx('subir', { path: imgFolder(f) + '/' + imgName(p, f) }, f.file); m = { id: r.id, path: r.path, hash: r.content_hash, size: r.size, name: r.name } }
+  const [vt, vid] = (f.vinc || '').split(':');
+  await db.insertRec('img', p, {}, { fecha: f.fecha || null, tipo: f.tipo, ojo: f.ojo || null, vinc_tipo: vt || null, vinc_id: vid || null, dropbox_id: m.id, dropbox_path: m.path, content_hash: m.hash || null, nombre: m.name, tamano: m.size ?? null })
+}
+async function uploadAll(p, ctx, btn) {
+  const todo = ctx.files.filter(f => !f.dup); let ok = 0; if (btn) btn.disabled = true;
+  for (const f of todo) { if (btn) btn.textContent = `Guardando ${ok + 1} de ${todo.length}…`; try { await saveImage(p, f); f.done = 1; ok++ } catch (e) { f.err = e.message } }
+  const skipped = ctx.files.filter(f => f.dup).length, bad = ctx.files.filter(f => f.err && !f.done);
+  ctx.files = bad; ctx.msg = `${ok} ${ok == 1 ? 'imagen vinculada' : 'imágenes vinculadas'}${skipped ? `, ${skipped} duplicadas omitidas` : ''}${bad.length ? `. ${bad.length} con error: quedan abajo para reintentar` : ''}.`; ctx.msgc = bad.length ? 'err' : 'note';
+  return ok
+}
+async function dbxFind(p, btn) {
+  btn.disabled = true; btn.textContent = 'Buscando…'; const ctx = S.upctx;
+  try {
+    const r = await db.dbx('buscar', { hc: p.hc }), linked = new Set(P.flatMap(q => [...q.imgs, ...q.docs]).filter(i => !i.anulado).map(i => i.dropboxId));
+    const nu = r.archivos.filter(a => !linked.has(a.id) && !ctx.files.some(f => f.existing?.id == a.id));
+    for (const a of nu) { const pn = parseName(a.name, a.client_modified); const c = p.cons.find(c => c.fecha == pn.fecha && !c.anulado), e = p.ecos.find(e => e.fecha == pn.fecha); ctx.files.push({ existing: { id: a.id, path: a.path, hash: a.content_hash, size: a.size, name: a.name }, orig: a.name, ext: pn.ext, hash: a.content_hash, fecha: pn.fecha, tipo: pn.tipo, ojo: pn.ojo, vinc: pn.tipo == 'eco' && e ? 'eco:' + e.id : c ? 'cons:' + c.id : e ? 'eco:' + e.id : '', dup: '' }) }
+    ctx.msg = nu.length ? `${nu.length} archivos de la HC ${p.hc} encontrados en Dropbox y todavía sin vincular. Revisá tipo, fecha y ojo, quitá los que no correspondan y confirmá.` : `No hay archivos nuevos de la HC ${p.hc} en Dropbox (${r.archivos.length} ya vinculados o ninguno encontrado).`; ctx.msgc = 'note'
+  } catch (e) { ctx.msg = e.message; ctx.msgc = 'err' }
+  render()
+}
+function openLB(p, iid) {
+  const l = p.imgs.filter(i => !i.anulado).sort((a, b) => String(a.fecha).localeCompare(String(b.fecha))), i = l.findIndex(x => x.id == iid), im = l[i]; if (!im) return; S.lb = { pid: p.id, iid };
+  dlg.innerHTML = `<div class="lb"><div class="big">${art(im, 1)}</div><div class="meta"><div class="row"><h2>${esc(TIPOS[im.tipo] || im.tipo)} ${esc(im.ojo || '')}</h2><span class="sp"></span><button class="btn sm" data-act="lbx" aria-label="Cerrar">Cerrar</button></div>
+  <div class="fg" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr);margin-top:10px"><div class="fld"><label for="lbfecha">Fecha del estudio</label><input type="date" id="lbfecha" data-act-ch="lbf" data-f="fecha" value="${esc(im.fecha)}"></div><div class="fld"><label for="lbojo">Ojo</label><select id="lbojo" data-act-ch="lbf" data-f="ojo">${['OD', 'OI', 'AO', ''].map(o => `<option value="${o}" ${o == im.ojo ? 'selected' : ''}>${o || 'Sin dato'}</option>`).join('')}</select></div>
+  <div class="fld"><label for="lbtipo">Tipo</label><select id="lbtipo" data-act-ch="lbf" data-f="tipo">${Object.entries(TIPOS).map(([k, v]) => `<option value="${k}" ${k == im.tipo ? 'selected' : ''}>${v}</option>`).join('')}</select></div><div class="fld"><label for="lbv">Vinculada a</label><select id="lbv" data-act-ch="lbv">${linkOpts(p, im.vinc)}</select></div></div>
+  <div class="dl" style="grid-template-columns:minmax(0,1fr);margin-top:12px"><div><span>Archivo en Dropbox</span><code>${esc(im.dropboxPath || im.nombre)}</code></div></div>
+  <p class="note">Se abre con un enlace temporal de Dropbox que vence a las 4 horas. Nunca se crean enlaces públicos.</p>
+  <div class="row" style="margin-top:12px"><button class="btn sm" data-act="imgopen">Abrir original</button>${isAdmin() ? '<button class="btn sm ghost" data-act="anular" data-k="img" data-id="' + im.id + '">Quitar vínculo</button>' : ''}</div>
+  <div class="row" style="margin-top:12px"><button class="btn" data-act="lbn" data-d="-1" ${i ? '' : 'disabled'}>← Anterior</button><span class="mut sm-t">${i + 1} de ${l.length}</span><button class="btn" data-act="lbn" data-d="1" ${i < l.length - 1 ? '' : 'disabled'}>Siguiente →</button></div></div></div>`;
+  if (!dlg.open) dlg.showModal(); hydrate()
+}
+function askAnular(k, id) { S.an = { k, id }; dlg.innerHTML = `<div class="dlg"><h2>${k == 'img' ? 'Quitar vínculo de la imagen' : k == 'pac' ? 'Anular paciente' : 'Anular registro'}</h2><p class="mut">${k == 'img' ? 'La imagen deja de mostrarse en la ficha. El archivo sigue en Dropbox, no se borra.' : k == 'pac' ? 'El paciente deja de aparecer en el registro. Sus datos quedan guardados en la base, no se borran.' : 'El registro queda en la base marcado como anulado, con tu nombre, la fecha y el motivo. No se borra.'}</p><div class="fld"><label for="anm">Motivo</label><input id="anm" placeholder="Por ejemplo: cargado en el paciente equivocado"></div><div id="anerr"></div><div class="row" style="margin-top:14px"><span class="sp"></span><button class="btn" data-act="lbx">Cancelar</button><button class="btn pri" data-act="anok">Anular</button></div></div>`; if (!dlg.open) dlg.showModal() }
+
+/* ---------- eventos ---------- */
+const act = {
+  edit(b, p) { if (S.edit) cancel(p); S.edit = b.dataset.e; render() },
+  cancel(b, p) { cancel(p) },
+  save(b, p) { save(p, b.dataset.k, b.dataset.id, b) },
+  new(b, p, c) {
+    if (S.edit) cancel(p); const k = b.dataset.k, o = { id: tmpId(), _new: 1 }, ojo = lesion(p).ojo || 'OD';
+    if (k == 'cons') { Object.assign(o, { fecha: today(), medico: S.me.nombre, ojo, trat: '', complic: '', obs: '', conducta: '', prox: '', revs: [], anulado: null, hist: false }); SP.eyes.forEach(([e]) => o[e] = { od: '', oi: '' }); p.cons.push(o); S.filt = 'todo'; S.edit = 'cons:' + o.id; if (c.tab != 'evoluciones') { location.hash = href(p, 'evoluciones'); return } }
+    if (k == 'med') { Object.assign(o, { fecha: today(), fuente: 'Carga manual', alt: '', bmay: '', bmen: '', dno: '', texto: '', valid: null, desc: false }); p.meds.push(o); S.edit = 'med:' + o.id }
+    if (k == 'trat') { Object.assign(o, { fecha: today(), tipo: 'Placa I125', ojo, proc: '' }); p.trats.push(o); S.edit = 'trat:' + o.id }
+    if (k == 'sist') { Object.assign(o, { fecha: today(), estudio: 'Ecografía hepática', resultado: 'Sin dato', detalle: '', prox: '' }); p.sist.push(o); S.edit = 'sist:' + o.id }
+    render()
+  },
+  rev(b) { S.open = S.open == 'rev:' + b.dataset.id ? null : 'rev:' + b.dataset.id; render() },
+  anular(b) { askAnular(b.dataset.k, b.dataset.id) },
+  async anok(b, p0) {
+    const m = $('#anm').value.trim(); if (!m) { $('#anm').focus(); return } const p = p0 || P_(S.lb?.pid), o = findRec(p, S.an.k, S.an.id); b.disabled = true;
+    try { await db.anular(S.an.k, o, m) } catch (e) { b.disabled = false; $('#anerr').innerHTML = `<div class="err">${esc(e.conflict ? 'Otro usuario modificó el registro. Cerrá, actualizá y volvé a intentar.' : e.message)}</div>`; return }
+    dlg.close(); S.edit = null; delete S.aud[p.id];
+    if (S.an.k == 'pac') { P.splice(P.indexOf(p), 1); location.hash = 'inicio'; say('Paciente anulado.'); return }
+    render(); say('Anulado.')
+  },
+  filt(b) { S.filt = b.dataset.f; render() }, gfilt(b) { S.gfilt = b.dataset.f; render() }, gsort() { S.gasc = !S.gasc; render() }, strip(b) { S.strip = b.dataset.f; render() },
+  lb(b) { openLB(P_(b.dataset.p), b.dataset.i) }, lbx() { dlg.close() },
+  lbn(b) { const q = P_(S.lb.pid), l = q.imgs.filter(i => !i.anulado).sort((x, y) => String(x.fecha).localeCompare(String(y.fecha))), i = l.findIndex(x => x.id == S.lb.iid) + +b.dataset.d; if (l[i]) openLB(q, l[i].id) },
+  async imgopen(b) { const q = P_(S.lb.pid), im = q.imgs.find(i => i.id == S.lb.iid), w = window.open('', '_blank'); try { w.location = await db.tempLink(im.dropboxId) } catch (e) { w.close(); say(e.message) } },
+  uprm(b) { curCtx().files.splice(+b.dataset.i, 1); render() },
+  async upok(b, p) { await uploadAll(p, S.upctx, b); render() },
+  dbxfind(b, p) { dbxFind(p, b) },
+  async docok(b, p) {
+    const d = S.docNew, nombre = $('#doc-nombre').value.trim() || d.nombre, tipo = $('#doc-tipo').value, fecha = $('#doc-fecha').value || today(); b.disabled = true; b.textContent = 'Subiendo…';
+    try {
+      const fn = `${p.hc} - ${p.ape}, ${p.nom.split(' ')[0]} ${fecha.slice(2, 4) + fecha.slice(5, 7) + fecha.slice(8, 10)} ${tipo.toLowerCase()} ${nombre}`.replace(/[\\/:*?"<>|]/g, ' ') + d.ext;
+      const r = await db.dbx('subir', { path: S.config.carpeta_documentos + '/' + fn }, d.file);
+      await db.insertRec('doc', p, {}, { nombre, tipo, fecha, dropbox_id: r.id, dropbox_path: r.path, content_hash: r.content_hash || null, tamano: r.size ?? null });
+      S.docNew = null; render(); say('Documento guardado.')
+    } catch (e) { d.err = e.message; d.nombre = nombre; render() }
+  },
+  docx() { S.docNew = null; render() },
+  async docopen(b, p) { const d = p.docs.find(x => x.id == b.dataset.id), w = window.open('', '_blank'); try { w.location = await db.tempLink(d.dropboxId) } catch (e) { w.close(); say(e.message) } },
+  async valid(b) { const q = P_(b.dataset.p), m = q.meds.find(x => x.id == b.dataset.id); b.disabled = true; try { await db.updateRaw('med', m, { ...db.toDb('med', readF(SP.med.slice(1, 5), 'rv-' + m.id)), validada: true }); render() } catch (e) { say(e.conflict ? 'Otro médico ya revisó esta medición. Actualizá los datos.' : e.message); b.disabled = false } },
+  async desc(b) { const q = P_(b.dataset.p), m = q.meds.find(x => x.id == b.dataset.id); b.disabled = true; try { await db.updateRaw('med', m, { descartada: true }); render() } catch (e) { say(e.conflict ? 'Otro médico ya revisó esta medición. Actualizá los datos.' : e.message); b.disabled = false } },
+  async dup(b) { const d = S.dupes.find(x => x.id == b.dataset.id); try { await db.resolveDup(d, b.dataset.v); render() } catch (e) { say(e.message) } },
+  nwn() { nwRead(); if (nwValid()) S.nw.step++; render(); scrollTo(0, 0) },
+  nwb() { nwRead(); S.nw.step--; S.nw.err = ''; render() },
+  nwx() { S.nw = null; location.hash = 'inicio' },
+  async nwok(b) {
+    const n = S.nw; b.disabled = true; b.textContent = 'Guardando…';
+    try {
+      const p = await nwSave(); let msg = 'Paciente guardado.';
+      if (n.files.length) { if (S.dropbox?.conectado) { const ctx = { pid: p.id, files: n.files, link: true }; const ok = await uploadAll(p, ctx, b); msg += ` ${ctx.msg}`; if (ctx.files.length) S.upctx = ctx } else msg += ' Las imágenes no se subieron porque Dropbox no está conectado.' }
+      S.nw = null; location.hash = href(p, n.files.length ? 'imagenes' : 'datos'); say(msg)
+    } catch (e) { n.err = e.message; render() }
+  },
+  tlgo() { tlRun(render) },
+  async xlsx(b) { b.disabled = true; try { const k = await xlsxExport(); $('#csvmsg').textContent = `Descargadas ${k} filas: solo la selección actual, sin nombre, HC ni DNI.` } catch (e) { $('#csvmsg').textContent = 'No se pudo generar el Excel: ' + e.message } b.disabled = false },
+  rescopy(b, p) { const m = $('#resmsg'); navigator.clipboard.writeText(resText(p)).then(() => m.textContent = 'Resumen copiado como texto: pegalo en un mail o en la historia clínica.', () => m.textContent = 'El navegador no permitió copiar.') },
+  print() { window.print() },
+  streset() { S.st = { by: S.st.by, pie: S.st.pie }; render() },
+  feat(b) { const f = b.dataset.f, l = (S.st.q || '').split(/[,;]/).map(x => x.trim()).filter(Boolean), n_ = s => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, ''), i = l.findIndex(x => n_(x) == n_(f)); i >= 0 ? l.splice(i, 1) : l.push(f); S.st.q = l.join(', '); render() },
+  fmode(b) { S.st.mode = b.dataset.f; render() },
+  stmore() { S.stMore = (S.stMore || 20) + 20; render() }, revmore() { S.revMore = (S.revMore || 20) + 20; render() }, almore() { S.alMore = (S.alMore || 8) + 20; render() }, audmore() { S.audMore = (S.audMore || 30) + 50; render() },
+  pg(b) { S.page = (S.page || 0) + +b.dataset.d; render(); scrollTo(0, 0) },
+  cfmine() { cfResolve(true) }, cfdrop() { cfResolve(false) },
+  logout() { db.signOut() }, reload() { start() }, refresh() { refresh() }, pw() { pwDialog() },
+  forgot() { vLogin('', 'reset') }, backlogin() { vLogin() }
+};
+document.addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-go]'); if (tr) { location.hash = tr.dataset.go; return }
+  const th = e.target.closest('th[data-sort]'); if (th) { const k = th.dataset.sort; S.sort = [k, S.sort[0] == k ? -S.sort[1] : 1]; render(); return }
+  const b = e.target.closest('[data-act]'); if (!b || b.tagName == 'SELECT' || b.disabled) return; const c = cur();
+  act[b.dataset.act]?.(b, c.p, c)
+});
+document.addEventListener('submit', async e => {
+  e.preventDefault(); const f = e.target, btn = $('button[type=submit]', f); btn.disabled = true;
+  if (f.id == 'flogin') { try { await db.signIn($('#lmail').value.trim(), $('#lpw').value); await start() } catch (err) { vLogin(err.message) } }
+  if (f.id == 'freset') { try { await db.sendReset($('#lmail').value.trim()); vLogin('Si el mail pertenece a un usuario, te enviamos un enlace para elegir una contraseña nueva.') } catch (err) { vLogin(err.message, 'reset') } }
+  if (f.id == 'fpw') { const a = $('#pw1').value; if (a != $('#pw2').value) { $('#pwerr').innerHTML = '<div class="err">Las dos contraseñas no coinciden.</div>'; btn.disabled = false; return } try { await db.setPassword(a); dlg.close(); say('Contraseña cambiada.') } catch (err) { $('#pwerr').innerHTML = `<div class="err">${esc(err.message)}</div>`; btn.disabled = false } }
+});
+document.addEventListener('keydown', e => {
+  const tr = e.target.closest && e.target.closest('tr[data-go]'); if (tr && e.key == 'Enter') location.hash = tr.dataset.go;
+  if (dlg.open && S.lb && $('.lb', dlg) && !/INPUT|SELECT/.test(e.target.tagName) && (e.key == 'ArrowLeft' || e.key == 'ArrowRight')) { const btn = $$('[data-act=lbn]', dlg)[e.key == 'ArrowLeft' ? 0 : 1]; if (btn && !btn.disabled) btn.click() }
+});
+document.addEventListener('input', e => {
+  if (e.target.id == 'stq') { S.st.q = e.target.value; const pos = e.target.selectionStart; render(); const q = $('#stq'); q.focus(); q.setSelectionRange(pos, pos) }
+  if (e.target.id == 'q') { S.q = e.target.value; S.page = 0; const pos = e.target.selectionStart; render(); const q = $('#q'); q.focus(); q.setSelectionRange(pos, pos) }
+  if (e.target.closest && e.target.closest('[id^=np-]') && S.nw) { Object.assign(S.nw.pac, readF(SP.pac, 'np')); $('#dupbox').innerHTML = dupCheck(S.nw.pac) }
+});
+document.addEventListener('change', async e => {
+  const t = e.target, c = cur();
+  if (t.id == 'upf') { addFiles(curCtx(), [...t.files]); return }
+  if (t.id == 'tl' && S.nw) S.nw.tl = t.value;
+  if (t.id == 'docf' && t.files[0] && c.p) { const f = t.files[0]; S.docNew = { pid: c.p.id, file: f, nombre: f.name.replace(/\.[^.]+$/, ''), ext: (f.name.match(/\.[^.]+$/) || [''])[0].toLowerCase() }; render(); return }
+  if (t.id == 'ntc') { nwRead(); S.nw.conTrat = t.checked; render(); return }
+  if (t.dataset.up != null) { const ctx = curCtx(), f = ctx.files[+t.dataset.up]; f[t.dataset.f] = t.value; const y = scrollY; $('#uprows').innerHTML = upRows(ctx, c.v == 'pat' ? c.p : { hc: S.nw.pac.hc || '000000', ape: (S.nw.pac.ape || 'APELLIDO').toUpperCase(), nom: S.nw.pac.nom || 'Nombre' }); scrollTo(0, y); hydrate(); return }
+  if (t.dataset.actCh == 'cmp') { S[t.id] = t.value; render() }
+  if (t.dataset.actCh == 'ci') { S.ci[t.id.slice(2)] = t.value; render() }
+  if (t.dataset.actCh == 'st') { S.st[t.id.slice(3)] = t.value; S.stMore = 20; render() }
+  if (t.dataset.actCh == 'lbv' || t.dataset.actCh == 'lbf') {
+    const q = P_(S.lb.pid), im = q.imgs.find(i => i.id == S.lb.iid); let patch;
+    if (t.dataset.actCh == 'lbv') { const [vt, vid] = t.value.split(':'); patch = { vinc_tipo: vt || null, vinc_id: vid || null } } else patch = { [t.dataset.f]: t.value || null };
+    try { await db.updateRaw('img', im, patch); say('Imagen actualizada.') } catch (err) { say(err.conflict ? 'Otro usuario cambió esta imagen. Actualizá los datos.' : err.message) }
+    render(); openLB(q, im.id)
+  }
+});
+document.addEventListener('paste', e => { if (e.target.id == 'tl') setTimeout(() => tlRun(render), 0) });
+document.addEventListener('dragover', e => { const d = e.target.closest && e.target.closest('#drop'); if (d) { e.preventDefault(); d.classList.add('over') } });
+document.addEventListener('dragleave', e => { const d = e.target.closest && e.target.closest('#drop'); if (d) d.classList.remove('over') });
+document.addEventListener('drop', e => { const d = e.target.closest && e.target.closest('#drop'); if (d) { e.preventDefault(); addFiles(curCtx(), [...e.dataTransfer.files]) } });
+dlg.addEventListener('close', () => { S.lb = null });
+addEventListener('beforeunload', e => { if (S.edit || S.nw) { e.preventDefault(); e.returnValue = '' } });
+boot();
