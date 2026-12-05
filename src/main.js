@@ -2,6 +2,7 @@
 import './style.css';
 import { $, $$, esc, fmt, fmtTs, today, tmpId, P, S, SP, TIPOS, EVT, LABEL, isAdmin, full, lesion, href, P_, imgName, imgFolder, recLabel, parseName, avNum } from './state.js';
 import * as db from './db.js';
+import { vImp, leerArchivo, importar, deshacer } from './importar.js';
 import { vHome, vPat, vRev, readF, upRows, art, linkOpts, drawChart, drawLines, ymaxAV, resText } from './views.js';
 import { vStat, drawStat, drawKM, xlsxExport } from './stats.js';
 import { vNew, dupCheck, nwRead, nwValid, tlRun, nwSave } from './nuevo.js';
@@ -35,7 +36,8 @@ async function boot() {
   const { data: { session } } = await db.sb.auth.getSession();
   if (session) start(); else vLogin()
 }
-function foot() { $('#footinfo').innerHTML = S.cargado ? `Datos actualizados ${fmtTs(S.cargadoEn)} · Dropbox ${S.dropbox ? (S.dropbox.conectado ? 'conectado' : '<b>sin conectar</b>') : '…'}` : '' }
+S.render = () => { if (cur().v == 'importar') render() };
+function foot() { $('#importlink').hidden = !isAdmin(); $('#footinfo').innerHTML = S.cargado ? `Datos actualizados ${fmtTs(S.cargadoEn)} · Dropbox ${S.dropbox ? (S.dropbox.conectado ? 'conectado' : '<b>sin conectar</b>') : '…'}` : '' }
 async function refresh(silent) {
   if (S.busy) return; S.busy = true;
   try { await db.loadAll(); if (!silent) say('Datos actualizados.'); if (!S.edit && !S.nw) render() } catch (e) { if (!silent) say(e.message) } finally { S.busy = false }
@@ -60,7 +62,7 @@ function render() {
     const p = c.p, dr = () => { drawChart(p); drawChart(p, 'chart2'); drawChart(p, 'chart3'); drawLines('chav', p, 'av', avNum, ymaxAV(p)); drawLines('chpio', p, 'pio', v => v && !isNaN(parseFloat(String(v).replace(',', '.'))) ? parseFloat(String(v).replace(',', '.')) : null) };
     const figs = ['#fig', '#fig2', '#fig3', '#figav', '#figpio'].map(x => $(x)).filter(Boolean); if (figs.length) { ro = new ResizeObserver(dr); figs.forEach(f => ro.observe(f)) }
   }
-  else { S.curPid = null; if (c.v == 'nuevo') app.innerHTML = vNew(); else if (c.v == 'revision') app.innerHTML = vRev(); else if (c.v == 'estadistica') { app.innerHTML = vStat(); if ($('#stfig')) { ro = new ResizeObserver(() => { drawStat(); drawKM() }); ro.observe($('#stfig')); $('#kmfig') && ro.observe($('#kmfig')) } } else app.innerHTML = vHome() }
+  else { S.curPid = null; if (c.v == 'nuevo') app.innerHTML = vNew(); else if (c.v == 'revision') app.innerHTML = vRev(); else if (c.v == 'importar') app.innerHTML = vImp(); else if (c.v == 'estadistica') { app.innerHTML = vStat(); if ($('#stfig')) { ro = new ResizeObserver(() => { drawStat(); drawKM() }); ro.observe($('#stfig')); $('#kmfig') && ro.observe($('#kmfig')) } } else app.innerHTML = vHome() }
   if (c.v == 'pat' && S.edit) { const e = $('.edit'); e && e.scrollIntoView({ block: 'nearest' }) }
   foot(); hydrate()
 }
@@ -256,6 +258,7 @@ const act = {
   pg(b) { S.page = (S.page || 0) + +b.dataset.d; render(); scrollTo(0, 0) },
   cfmine() { cfResolve(true) }, cfdrop() { cfResolve(false) },
   logout() { db.signOut() }, reload() { start() }, refresh() { refresh() }, pw() { pwDialog() },
+  impgo() { importar() }, async impver() { location.hash = 'inicio'; await start() }, impundo(b) { deshacer(b.dataset.id) },
   forgot() { vLogin('', 'reset') }, backlogin() { vLogin() }
 };
 document.addEventListener('click', e => {
@@ -282,6 +285,7 @@ document.addEventListener('input', e => {
 document.addEventListener('change', async e => {
   const t = e.target, c = cur();
   if (t.id == 'upf') { addFiles(curCtx(), [...t.files]); return }
+  if (t.id == 'impf' && t.files[0]) { leerArchivo(t.files[0]); return }
   if (t.id == 'tl' && S.nw) S.nw.tl = t.value;
   if (t.id == 'docf' && t.files[0] && c.p) { const f = t.files[0]; S.docNew = { pid: c.p.id, file: f, nombre: f.name.replace(/\.[^.]+$/, ''), ext: (f.name.match(/\.[^.]+$/) || [''])[0].toLowerCase() }; render(); return }
   if (t.id == 'ntc') { nwRead(); S.nw.conTrat = t.checked; render(); return }

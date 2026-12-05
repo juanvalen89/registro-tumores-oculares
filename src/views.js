@@ -1,5 +1,5 @@
 // Pantallas: inicio, ficha del paciente (pestañas), revisión. Los gráficos se dibujan en SVG.
-import { $, esc, fmt, pd, today, dec, months, age, norm, P, S, SP, TIPOS, EVT, NV, DOCS, isAdmin, full, lesion, href, vivos, lastDate, firstTrat, vm, vmAll, comsOf, frCount, evOf, growth, alerts, avNum, imgName, imgFolder, recLabel, P_ } from './state.js';
+import { $, esc, fmt, pd, today, dec, months, age, norm, P, S, SP, TIPOS, EVT, NV, DOCS, isAdmin, full, lesion, lesTxt, href, vivos, lastDate, firstTrat, vm, vmAll, comsOf, frCount, evOf, growth, alerts, avNum, imgName, imgFolder, recLabel, P_ } from './state.js';
 import { thumbOf } from './db.js';
 
 /* ---------- formularios genéricos ---------- */
@@ -63,7 +63,7 @@ export function vHome() {
   const alN = S.alMore || 8;
   const alCard = `<div class="card"><h2>Alertas de seguimiento ${al.length ? `<span class="chip co">${al.length}</span>` : ''}</h2>${al.slice(0, alN).map(({ p, a }) => `<a class="li" href="${href(p, a.tab)}"><span class="d">${esc(p.hc)}</span><span><b>${esc(full(p))}</b><br><span class="chip ${a.c}" style="white-space:normal">${esc(a.t)}</span></span></a>`).join('') || '<p class="mut">Sin alertas.</p>'}${al.length > alN ? `<div class="row" style="margin-top:8px"><span class="mut sm-t">y ${al.length - alN} más</span><button class="btn sm" data-act="almore">Ver más</button></div>` : ''}</div>`;
   const seen = new Set(), proxU = prox.filter(x => !seen.has(x.p.id) && seen.add(x.p.id)).slice(0, 4);
-  const dxTxt = l => l.dx ? `${esc(l.dx)} de ${esc((l.loc || '').toLowerCase())}` : '<span class="mut">—</span>';
+  const dxTxt = l => l.dx ? `${esc(l.dx)}${l.loc ? ' de ' + esc(l.loc.toLowerCase()) : ''}` : '<span class="mut">—</span>';
   return `<div class="row"><h1>Pacientes</h1><span class="sp"></span><a class="btn pri" href="#nuevo">+ Nuevo paciente</a></div>
   <div class="search"><input id="q" type="search" placeholder="Buscar por apellido y nombre, HC, DNI o diagnóstico" value="${esc(S.q)}" aria-label="Buscar pacientes" autocomplete="off"></div>
   <div class="home"><div><div class="card"><div class="sech"><h2>${rows.length} de ${P.length} pacientes</h2><span class="mut sm-t">Clic en un encabezado para ordenar</span></div>
@@ -81,7 +81,7 @@ export function vPat(p, tab) {
   const l = lesion(p), ft = firstTrat(p), ld = lastDate(p), evs = vivos(p.evs).filter(e => e.val == 'Sí'), m0 = vm(p)[0];
   const head = `<p class="sm-t noprint"><a href="#inicio">← Pacientes</a></p><div class="ph"><div><h1>${esc(full(p))}</h1>
    <div class="facts"><span>HC <b>${esc(p.hc)}</b></span><span>DNI <b>${esc(p.dni) || '—'}</b></span><span><b>${age(p.nac) === '' ? '—' : age(p.nac)}</b> años</span><span>${esc(p.sexo)}</span>${ft && ld ? `<span>Seguimiento <b>${months(ft, ld)}</b> meses <span class="mut">(calculado)</span></span>` : ''}</div>
-   <div class="chips">${l.dx ? `<span class="chip">${esc(l.dx)} de ${esc((l.loc || '').toLowerCase())} ${esc(l.ojo)}</span>` : ''}${vivos(p.trats).map(t => `<span class="chip gr">${esc(t.tipo)} ${fmt(t.fecha)}</span>`).join('')}${evs.map(e => `<span class="chip ${e.tipo == 'Retinopatía por radiación' ? 'am' : 'co'}">${esc(e.tipo)}${e.detalle ? ' · ' + esc(e.detalle) : ''}</span>`).join('')}${p.estado == 'Pendiente' ? '<span class="chip am">HC pendiente</span>' : ''}${comsOf(p, m0) ? `<span class="chip gr">COMS inicial: ${esc(comsOf(p, m0).toLowerCase())}</span>` : ''}${alerts(p).map(a => `<a class="chip ${a.c}" style="text-decoration:none" href="${href(p, a.tab)}">${esc(a.t)}</a>`).join('')}</div></div>
+   <div class="chips">${l.dx ? `<span class="chip">${esc(lesTxt(l))}</span>` : ''}${vivos(p.trats).map(t => `<span class="chip gr">${esc(t.tipo)} ${fmt(t.fecha)}</span>`).join('')}${evs.map(e => `<span class="chip ${e.tipo == 'Retinopatía por radiación' ? 'am' : 'co'}">${esc(e.tipo)}${e.detalle ? ' · ' + esc(e.detalle) : ''}</span>`).join('')}${p.estado == 'Pendiente' ? '<span class="chip am">HC pendiente</span>' : ''}${comsOf(p, m0) ? `<span class="chip gr">COMS inicial: ${esc(comsOf(p, m0).toLowerCase())}</span>` : ''}${alerts(p).map(a => `<a class="chip ${a.c}" style="text-decoration:none" href="${href(p, a.tab)}">${esc(a.t)}</a>`).join('')}</div></div>
    <div class="row"><a class="btn" href="${href(p, 'resumen')}">Resumen</a><a class="btn" href="${href(p, 'imagenes')}">Subir imágenes</a><button class="btn pri" data-act="new" data-k="cons">+ Nueva consulta</button></div></div>
    <nav class="tabs">${TABS.map(([k, n]) => `<a class="tab ${k == tab ? 'on' : ''}" href="${href(p, k)}">${n}</a>`).join('')}</nav>`;
   return head + ({ datos: tDatos, diagnostico: tDx, evoluciones: tEvo, imagenes: tImg, graficos: tGraf, documentacion: tDoc, resumen: tRes }[tab] || tDatos)(p)
@@ -116,7 +116,7 @@ function tDx(p) {
   const sis = `${ss.length ? `<div class="scroll"><table class="t stack"><thead><tr><th>Fecha</th><th>Estudio</th><th>Resultado</th><th>Detalle</th><th>Próximo estudio</th><th></th></tr></thead><tbody>${[...ss].sort((a, b) => String(b.fecha).localeCompare(String(a.fecha))).map(x => S.edit == 'sist:' + x.id ? `<tr><td colspan="6"><div class="edit">${form(SP.sist, x, 'sist')}${editBar('sist', x.id)}</div></td></tr>` : `<tr><td class="nw" data-l="Fecha">${fmt(x.fecha)}</td><td data-l="Estudio"><b>${esc(x.estudio)}</b></td><td data-l="Resultado">${x.resultado == 'Patológico' ? '<span class="chip co">Patológico</span>' : esc(x.resultado)}</td><td data-l="Detalle">${esc(x.detalle) || '—'}</td><td class="nw" data-l="Próximo">${fmt(x.prox)}${x.prox && x.prox < today() && !ss.some(y => y.fecha >= x.prox) ? ' <span class="chip am">vencido</span>' : ''}</td><td><button class="btn sm ghost" data-act="edit" data-e="sist:${x.id}">Editar</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Sin estudios sistémicos cargados.</div>'}<p class="note">Campos nuevos, no existen en Access. Registran la pesquisa de metástasis (ecografía hepática, RM, TC, hepatograma) y avisan en Inicio cuando vence el próximo estudio.</p>`;
   const evRows = EVT.map(t => evOf(p, t) || { id: 'v-' + EVT.indexOf(t), tipo: t, val: 'Sin dato', fecha: '', detalle: '', orig: '' });
   const ev = `<div class="scroll"><table class="t stack"><thead><tr><th>Evento</th><th>Estado</th><th>Fecha</th><th>Detalle</th><th>Texto original</th><th></th></tr></thead><tbody>${evRows.map(e => S.edit == 'ev:' + e.id ? `<tr><td colspan="6"><div class="edit"><h3 style="margin-bottom:10px">${esc(e.tipo)}</h3>${form(SP.ev.slice(1), e, 'ev')}${editBar('ev', e.id)}</div></td></tr>` : `<tr><td data-l="Evento"><b>${esc(e.tipo)}</b></td><td data-l="Estado">${e.val == 'Sí' ? `<span class="chip co">Sí</span>` : esc(e.val)}</td><td class="nw" data-l="Fecha">${fmt(e.fecha)}</td><td data-l="Detalle">${esc(e.detalle) || '—'}</td><td class="orig" data-l="Original">${esc(e.orig) || '—'}</td><td><button class="btn sm ghost" data-act="edit" data-e="ev:${e.id}">Editar</button></td></tr>`).join('')}</tbody></table></div>`;
-  return sec('Lesión y diagnóstico', '', les) + sec('Mediciones tumorales', `<button class="btn sm" data-act="new" data-k="med">+ Nueva medición</button>`, mtab) + sec('Hallazgos ecográficos iniciales', '', hal) + sec('Tratamientos', `<button class="btn sm" data-act="new" data-k="trat">+ Nuevo tratamiento</button>`, tr) + sec('Eventos', '', ev) + sec(`Vigilancia sistémica ${NV}`, `<button class="btn sm" data-act="new" data-k="sist">+ Nuevo estudio</button>`, sis)
+  return sec('Lesión y diagnóstico', '', les) + sec('Mediciones tumorales', `<button class="btn sm" data-act="new" data-k="med">+ Nueva medición</button>`, mtab) + sec('Hallazgos ecográficos iniciales', '', hal) + sec('Tratamientos', `<button class="btn sm" data-act="new" data-k="trat">+ Nuevo tratamiento</button>`, tr) + (p.otras?.length ? sec('Otras cirugías (antecedentes de Access, solo lectura)', '', otr(p)) : '') + sec('Eventos', '', ev) + sec(`Vigilancia sistémica ${NV}`, `<button class="btn sm" data-act="new" data-k="sist">+ Nuevo estudio</button>`, sis)
 }
 
 function consForm(c) {
@@ -237,7 +237,7 @@ const lastCons = p => vivos(p.cons).sort((a, b) => b.fecha.localeCompare(a.fecha
 export function resText(p) {
   const l = lesion(p), v = vm(p), lc = lastCons(p), u = v[v.length - 1];
   return [`RESUMEN DE HISTORIA TUMORAL · ${fmt(today())}`, `${full(p)} · HC ${p.hc} · DNI ${p.dni || '—'} · ${age(p.nac) === '' ? '—' : age(p.nac)} años`,
-  l.dx ? `Diagnóstico: ${l.dx} de ${(l.loc || '').toLowerCase()} ${l.ojo}, ${fmt(l.fdx)}. Médico tratante: ${l.medico}.` : '',
+  l.dx ? `Diagnóstico: ${lesTxt(l)}${l.fdx ? ', ' + fmt(l.fdx) : ''}.${l.medico ? ' Médico tratante: ' + l.medico + '.' : ''}` : '',
   v[0] ? `Medición inicial (${fmt(v[0].fecha)}): altura ${dec(v[0].alt)} mm, base ${dec(v[0].bmay)} mm${comsOf(p, v[0]) ? ', COMS ' + comsOf(p, v[0]).toLowerCase() : ''}.` : '',
   v.length > 1 ? `Última medición (${fmt(u.fecha)}): altura ${dec(u.alt)} mm, base ${dec(u.bmay)} mm.` : '',
   frCount(l) ? `Factores de riesgo: ${SP.fr.filter(f => l[f[0]] == 'Sí').map(f => f[1].toLowerCase()).join(', ')}.` : '',
@@ -253,7 +253,7 @@ function tRes(p) {
   <div class="sheet"><div class="row"><b>Registro de tumores oculares</b><span class="sp"></span><span class="mut sm-t">Resumen de historia tumoral · ${fmt(today())}</span></div>
   <h2 style="margin:12px 0 2px;font-size:22px">${esc(full(p))}</h2><p class="mut" style="margin:0 0 12px">HC ${esc(p.hc)} · DNI ${esc(p.dni) || '—'} · ${age(p.nac) === '' ? '—' : age(p.nac)} años · ${esc(p.sexo)}${p.cobertura ? ' · ' + esc(p.cobertura) : ''}</p>
   ${al.length ? `<div class="warn">${al.map(a => esc(a.t)).join(' · ')}</div>` : ''}
-  <div class="dl">${kv('Diagnóstico', l.dx ? esc(`${l.dx} de ${(l.loc || '').toLowerCase()} ${l.ojo}`) : '')}${kv('Fecha de diagnóstico', fmt(l.fdx))}${kv('Médico tratante', esc(l.medico))}${kv('Meridiano', esc(l.merid))}${kv('Tamaño COMS inicial', esc(comsOf(p, v[0])))}${kv('Factores de riesgo', SP.fr.filter(f => l[f[0]] == 'Sí').map(f => esc(f[1])).join(', '))}</div>
+  <div class="dl">${kv('Diagnóstico', l.dx ? esc(lesTxt(l)) : '')}${kv('Fecha de diagnóstico', fmt(l.fdx))}${kv('Médico tratante', esc(l.medico))}${kv('Meridiano', esc(l.merid))}${kv('Tamaño COMS inicial', esc(comsOf(p, v[0])))}${kv('Factores de riesgo', SP.fr.filter(f => l[f[0]] == 'Sí').map(f => esc(f[1])).join(', '))}</div>
   <h3>Tratamientos</h3>${vivos(p.trats).map(t => `<p><b>${esc(t.tipo)}</b> · ${fmt(t.fecha)} · ${esc(t.ojo)}${t.isotopo ? ` · ${esc(t.isotopo)}${t.diam ? ', placa de ' + dec(t.diam) + ' mm' : ''}${t.dApex ? ', ápex ' + dec(t.dApex) + ' Gy' : ''}${t.horas ? ', ' + dec(t.horas) + ' h' : ''}` : ''}${t.complic ? ` · Complicaciones: ${esc(t.complic)}` : ''}</p>`).join('') || '<p class="mut">Sin tratamientos.</p>'}
   <h3>Eventos</h3>${vivos(p.evs).filter(e => e.val == 'Sí').map(e => `<p><b>${esc(e.tipo)}</b>${e.fecha ? ' · ' + fmt(e.fecha) : ''}${e.detalle ? ' · ' + esc(e.detalle) : ''}</p>`).join('') || '<p class="mut">Sin recidiva, metástasis, enucleación, retinopatía por radiación ni fallecimiento registrados.</p>'}
   <h3>Evolución de las medidas</h3>${v.length ? `<div class="fig" id="fig3" style="height:210px"><svg id="chart3"></svg></div>
@@ -271,6 +271,10 @@ function tDoc(p) {
 }
 
 /* ---------- revisión de la importación ---------- */
+function otr(p) {
+  const l = [...p.otras].sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
+  return `<p class="note">Cirugías del paciente que no son del tumor. Se muestran tal como estaban en Access.</p><div class="scroll"><table class="t stack"><thead><tr><th>Fecha</th><th>Cirugía</th><th>Ojo</th><th>Motivo</th><th>Observaciones</th></tr></thead><tbody>${l.map(t => `<tr><td data-l="Fecha" class="nw">${fmt(t.fecha)}</td><td data-l="Cirugía">${esc(t.proc)}</td><td data-l="Ojo">${esc(t.ojo)}</td><td data-l="Motivo">${esc(t.accessOriginal?.['Motivo de cirugía'] || '')}</td><td data-l="Observaciones">${esc(t.observ)}</td></tr>`).join('')}</tbody></table></div>`
+}
 export function vRev() {
   const pend = P.flatMap(p => p.meds.filter(m => !m.valid && !m.desc && !m.anulado && !m._new).map(m => ({ p, m }))), N = S.revMore || 20;
   const hlt = t => esc(t).replace(/(\d+[,.]\d+)/g, '<span class="hl">$1</span>');

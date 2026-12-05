@@ -66,6 +66,8 @@ async function all(table, mod) {
 function build(pr, kids) {
   const p = fromDb('pac', pr);
   for (const [k, a] of Object.entries(ARR)) p[a] = (kids[k] || []).map(r => fromDb(k, r));
+  // cirugías de Access que no son del tumor: antecedentes de solo lectura, aparte de los tratamientos
+  p.otras = p.trats.filter(t => t.tumoral === false); p.trats = p.trats.filter(t => t.tumoral !== false);
   for (const c of p.cons) c.revs = (kids.rev || []).filter(r => r.consulta_id == c.id).sort((a, b) => b.version - a.version).map(fromRev);
   return p
 }

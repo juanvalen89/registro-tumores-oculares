@@ -33,7 +33,7 @@ export const isAdmin = () => S.me?.rol == 'admin';
    Se conservan todos los campos de Access; ro = texto original de Access, solo lectura. */
 export const SP = {
   pac: [['hc', 'Número de HC', 'text', 0, { req: 1 }], ['ape', 'Apellido'], ['nom', 'Nombres'], ['dni', 'DNI'], ['nac', 'Fecha de nacimiento', 'date'], ['sexo', 'Sexo', 'sel', ['Femenino', 'Masculino', 'Sin dato']], ['iris', 'Color de iris', 'sel', ['Marrón', 'Verde', 'Celeste', 'Sin dato']], ['mail', 'Mail'], ['cobertura', 'Cobertura'], ['estado', 'Estado de la HC', 'sel', ['Confirmada', 'Pendiente']], ['obs', 'Observaciones generales', 'area', 0, { full: 1 }], ['hcOrig', 'H# C# original (Access)', 'text', 0, { ro: 1 }], ['nomOrig', 'Nombre original (Access)', 'text', 0, { ro: 1 }], ['irisOrig', 'Color original (Access)', 'text', 0, { ro: 1 }]],
-  les: [['ojo', 'Ojo afectado', 'sel', ['OD', 'OI', 'AO']], ['dx', 'Diagnóstico', 'sel', ['Melanoma', 'Nevus']], ['loc', 'Localización', 'sel', ['Coroides', 'Cuerpo ciliar', 'Iris']], ['merid', 'Meridiano'], ['fdx', 'Fecha de diagnóstico', 'date'], ['medico', 'Médico tratante', 'sel', DOCS], ['meridOrig', 'Meridiano original (Access)', 'text', 0, { ro: 1 }], ['motivoOrig', 'Motivo de cirugía (texto original)', 'area', 0, { ro: 1, full: 1 }]],
+  les: [['ojo', 'Ojo afectado', 'sel', ['OD', 'OI', 'AO']], ['dx', 'Diagnóstico', 'sel', ['Melanoma', 'Nevus', 'Melanoma (dudoso)', 'Nevus (dudoso)']], ['loc', 'Localización', 'sel', ['Coroides', 'Cuerpo ciliar', 'Iris']], ['merid', 'Meridiano'], ['fdx', 'Fecha de diagnóstico', 'date'], ['medico', 'Médico tratante', 'sel', DOCS], ['meridOrig', 'Meridiano original (Access)', 'text', 0, { ro: 1 }], ['motivoOrig', 'Motivo de cirugía (texto original)', 'area', 0, { ro: 1, full: 1 }]],
   trat: [['fecha', 'Fecha', 'date'], ['tipo', 'Tipo normalizado', 'sel', ['Placa I125', 'Placa Co60', 'TTT', 'Enucleación', 'PAAF', 'SA (sutura ajustable)', 'Otro']], ['proc', 'Cirugía (texto original)'], ['ojo', 'Ojo', 'sel', ['OD', 'OI', 'AO', 'Sin dato']], ['ojoOrig', 'Ojo original', 'text', 0, { ro: 1 }], ['deriv', 'Derivante (Origen)'], ['edad', 'Edad al tratamiento'], ['avIni', 'AV inicial'], ['avMax', 'AV máxima'], ['ttt', 'Sesiones TTT'], ['paaf', 'PAAF (texto)'], ['paafTipo', 'PAAF tipo celular', 'sel', ['', 'Fusiforme', 'Epitelioide', 'Mixto', 'No concluyente']], ['indEnucl', 'Indic Enucl'], ['result', 'Result'], ['complic', 'Complic', 'area'], ['observ', 'Observ', 'area'], ['idAccess', 'Id Access', 'text', 0, { ro: 1 }]],
   placa: [['isotopo', 'Isótopo', 'sel', ['', 'I-125', 'Co-60', 'Otro']], ['diam', 'Diámetro de placa (mm)', 'num'], ['modelo', 'Modelo de placa'], ['dApex', 'Dosis en ápex (Gy)', 'num'], ['dEsc', 'Dosis en esclera (Gy)', 'num'], ['horas', 'Tiempo de implante (h)', 'num'], ['fRetiro', 'Fecha de retiro', 'date'], ['fisico', 'Físico responsable']],
   med: [['fecha', 'Fecha', 'date'], ['alt', 'Altura (mm)', 'num'], ['bmay', 'Base mayor (mm)', 'num'], ['bmen', 'Base menor (mm)', 'num'], ['dno', 'Distancia al NO (mm)', 'num'], ['fuente', 'Fuente', 'sel', ['Tratamiento · inicial', 'Tratamiento · último control', 'Ecografía (extraída)', 'Carga manual']], ['texto', 'Texto de origen', 'area', 0, { ro: 1, full: 1 }]],
@@ -50,6 +50,7 @@ export const LABEL = k => Object.values(SP).flat().find(f => f[0] == k)?.[1] || 
 
 export const P_ = id => P.find(p => p.id == id);
 export const full = p => `${p.ape}, ${p.nom}`;
+export const lesTxt = l => [l.dx, l.loc ? 'de ' + l.loc.toLowerCase() : '', l.ojo].filter(Boolean).join(' ');
 export const lesion = p => p.les.filter(l => !l.anulado)[0] || p.les[0] || {};
 export const href = (p, tab) => `#p/${p.id || p}/${tab}`;
 export const vivos = a => a.filter(o => !o.anulado && !o._new);
@@ -70,7 +71,8 @@ export const evOf = (p, t) => p.evs.find(e => e.tipo == t && !e.anulado);
 export const isYes = (p, t) => evOf(p, t)?.val == 'Sí';
 export function growth(p) { if (isYes(p, 'Enucleación')) return null; const v = vm(p); if (v.length < 2) return null; const a = v[v.length - 2], b = v[v.length - 1], d = +b.alt - +a.alt; return d >= .5 ? { a, b, d } : null }
 export function alerts(p) {
-  const out = []; if (isYes(p, 'Fallecimiento')) return out; const g = growth(p);
+  // solo pacientes en seguimiento: con algún registro en los últimos 3 años (los históricos de Access no alertan)
+  const out = [], ld0 = lastDate(p); if (isYes(p, 'Fallecimiento') || !ld0 || months(ld0, today()) >= 36) return out; const g = growth(p);
   if (g) out.push({ c: 'co', tab: 'graficos', t: `Altura subió ${dec(g.d.toFixed(1))} mm entre ${fmt(g.a.fecha)} y ${fmt(g.b.fecha)}` });
   const ld = lastDate(p), cp = vivos(p.cons).filter(c => c.prox).sort((a, b) => b.fecha.localeCompare(a.fecha))[0];
   if (cp && cp.prox < today() && ld < cp.prox) out.push({ c: 'am', tab: 'evoluciones', t: `Control vencido el ${fmt(cp.prox)}` });
