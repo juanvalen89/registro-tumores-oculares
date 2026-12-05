@@ -29,7 +29,7 @@ export function art(im, big) {
 }
 export const thumb = (p, im, small) => `<button class="thumb" data-act="lb" data-p="${p.id}" data-i="${im.id}"><span class="im">${art(im)}</span>${small ? '' : `<span class="cap"><b>${esc(TIPOS[im.tipo] || im.tipo)}</b> ${esc(im.ojo || '')} · ${fmt(im.fecha)}<br><span class="mut">${esc(recLabel(p, im.vinc))}</span></span>`}</button>`;
 export const linkOpts = (p, v) => [['', 'Sin vincular'], ...vivos(p.cons).map(c => ['cons:' + c.id, 'Consulta ' + fmt(c.fecha)]), ...vivos(p.ecos).map(e => ['eco:' + e.id, 'Ecografía ' + fmt(e.fecha)]), ...vivos(p.trats).map(t => ['trat:' + t.id, 'Tratamiento ' + fmt(t.fecha)])].map(([k, l]) => `<option value="${k}" ${k == v ? 'selected' : ''}>${esc(l)}</option>`).join('');
-export const dbxWarn = () => S.dropbox?.conectado ? '' : `<div class="warn"><b>Dropbox no está conectado.</b> ${esc(S.dropbox?.error || '')} Las fichas funcionan igual, pero no se pueden ver ni subir imágenes hasta conectarlo.</div>`;
+export const dbxWarn = () => S.dropbox?.conectado ? '' : `<div class="warn"><b>Dropbox no está conectado.</b> ${esc(S.dropbox?.error || '')} Las fichas funcionan igual, pero no se pueden ver ni subir imágenes hasta conectarlo.${isAdmin() ? ' <button class="btn sm pri" data-act="dbxconnect">Conectar Dropbox</button>' : ''}</div>`;
 
 export function upRows(ctx, p) {
   return ctx.files.map((f, i) => {

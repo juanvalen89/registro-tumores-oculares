@@ -27,7 +27,9 @@ async function start() {
     if (!await db.loadAll()) { document.body.classList.add('anon'); app.innerHTML = `<div class="login card"><h1>Usuario sin acceso</h1><p>Tu usuario existe pero no está habilitado en el registro. Pedile al administrador que lo active.</p><button class="btn" data-act="logout">Salir</button></div>`; return }
   } catch (e) { app.innerHTML = `<div class="err">No se pudo cargar el registro: ${esc(e.message)}</div><button class="btn" data-act="reload">Reintentar</button>`; return }
   $('#who').textContent = S.me.nombre + (isAdmin() ? ' · administrador' : '');
-  render(); db.dropboxEstado().then(() => { foot(); if (/imagenes|documentacion|nuevo/.test(location.hash) && !S.edit) render() });
+  render();
+  try { const m = await db.dropboxTerminarConexion(); if (m) say(m) } catch (e) { say('No se pudo conectar Dropbox: ' + e.message) }
+  db.dropboxEstado().then(() => { foot(); if (/imagenes|documentacion|nuevo|inicio/.test(location.hash) && !S.edit) render() });
   if (S.recovery) { S.recovery = false; pwDialog(true) }
 }
 async function boot() {
@@ -37,7 +39,7 @@ async function boot() {
   if (session) start(); else vLogin()
 }
 S.render = () => { if (cur().v == 'importar') render() };
-function foot() { $('#importlink').hidden = !isAdmin(); $('#footinfo').innerHTML = S.cargado ? `Datos actualizados ${fmtTs(S.cargadoEn)} · Dropbox ${S.dropbox ? (S.dropbox.conectado ? 'conectado' : '<b>sin conectar</b>') : '…'}` : '' }
+function foot() { $('#importlink').hidden = !isAdmin(); $('#footinfo').innerHTML = S.cargado ? `Datos actualizados ${fmtTs(S.cargadoEn)} · Dropbox ${S.dropbox ? (S.dropbox.conectado ? 'conectado' : '<b>sin conectar</b>' + (isAdmin() ? ' <button class="btn sm" data-act="dbxconnect">Conectar Dropbox</button>' : '')) : '…'}` : '' }
 async function refresh(silent) {
   if (S.busy) return; S.busy = true;
   try { await db.loadAll(); if (!silent) say('Datos actualizados.'); if (!S.edit && !S.nw) render() } catch (e) { if (!silent) say(e.message) } finally { S.busy = false }
@@ -258,6 +260,7 @@ const act = {
   pg(b) { S.page = (S.page || 0) + +b.dataset.d; render(); scrollTo(0, 0) },
   cfmine() { cfResolve(true) }, cfdrop() { cfResolve(false) },
   logout() { db.signOut() }, reload() { start() }, refresh() { refresh() }, pw() { pwDialog() },
+  async dbxconnect() { try { await db.dropboxIrAConectar() } catch (e) { say(e.message) } },
   impgo() { importar() }, async impver() { location.hash = 'inicio'; await start() }, impundo(b) { deshacer(b.dataset.id) },
   forgot() { vLogin('', 'reset') }, backlogin() { vLogin() }
 };

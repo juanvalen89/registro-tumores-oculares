@@ -157,6 +157,28 @@ export async function dropboxEstado() {
   try { S.dropbox = await dbx('estado') } catch (e) { S.dropbox = { conectado: false, error: /non-2xx|404|Failed to send/i.test(e.message) ? 'La conexión con Dropbox todavía no está instalada.' : e.message } }
   return S.dropbox
 }
+/* Conectar Dropbox (administrador): autorización oficial de Dropbox con PKCE, sin secreto en ningún lado.
+   Dropbox vuelve a la página con ?code=…; el servidor canjea el código y guarda la credencial donde nadie la ve. */
+export const DROPBOX_APP_KEY = import.meta.env.VITE_DROPBOX_APP_KEY || '';
+const b64u = a => btoa(String.fromCharCode(...new Uint8Array(a))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const volver = () => location.origin + '/';
+export async function dropboxIrAConectar() {
+  if (!DROPBOX_APP_KEY) throw new Error('Falta la clave de la app de Dropbox en la configuración.');
+  const verifier = b64u(crypto.getRandomValues(new Uint8Array(48))), state = b64u(crypto.getRandomValues(new Uint8Array(16)));
+  const challenge = b64u(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  sessionStorage.setItem('dbx_pkce', JSON.stringify({ verifier, state }));
+  location.href = 'https://www.dropbox.com/oauth2/authorize?' + new URLSearchParams({ client_id: DROPBOX_APP_KEY, response_type: 'code', token_access_type: 'offline', code_challenge: challenge, code_challenge_method: 'S256', redirect_uri: volver(), state });
+}
+/* Si la página volvió de Dropbox, termina la conexión. Devuelve un mensaje o null. */
+export async function dropboxTerminarConexion() {
+  const q = new URLSearchParams(location.search); if (!q.has('code') && !q.has('error')) return null;
+  const guardado = JSON.parse(sessionStorage.getItem('dbx_pkce') || 'null'); sessionStorage.removeItem('dbx_pkce');
+  history.replaceState(null, '', location.pathname + '#inicio');
+  if (q.has('error')) return 'No se conectó Dropbox: ' + (q.get('error_description') || q.get('error'));
+  if (!guardado || guardado.state != q.get('state')) return 'No se pudo verificar la respuesta de Dropbox. Probá conectar de nuevo.';
+  const r = await dbx('conectar', { code: q.get('code'), verifier: guardado.verifier, redirect_uri: volver(), app_key: DROPBOX_APP_KEY });
+  return 'Dropbox conectado con la cuenta ' + r.cuenta + '.';
+}
 /* Huella de contenido de Dropbox: SHA-256 de los SHA-256 de cada bloque de 4 MB. */
 export async function contentHash(file) {
   const B = 4 * 1024 * 1024, parts = [];
