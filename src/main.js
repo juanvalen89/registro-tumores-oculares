@@ -1,9 +1,10 @@
 // Arranque, inicio de sesión, navegación y acciones.
 import './style.css';
-import { $, $$, esc, fmt, fmtTs, today, tmpId, P, S, SP, TIPOS, EVT, PERDIDO, LABEL, isAdmin, full, lesion, href, P_, imgName, imgFolder, recLabel, parseName, avNum } from './state.js';
+import { $, $$, DOCS, esc, fmt, fmtTs, today, tmpId, P, S, SP, TIPOS, EVT, PERDIDO, LABEL, isAdmin, full, lesion, href, P_, imgName, imgFolder, recLabel, parseName, avNum } from './state.js';
 import * as db from './db.js';
 import { vImp, leerArchivo, importar, deshacer } from './importar.js';
 import { ORD, MEDICOS, ordenForm, ordenPDF, ordenMail } from './orden.js';
+import { parseEvo } from './evolucion.js';
 import { vHome, vPat, vRev, readF, upRows, art, linkOpts, drawChart, drawLines, ymaxAV, resText } from './views.js';
 import { vStat, drawStat, drawKM, xlsxExport } from './stats.js';
 import { vNew, dupCheck, nwRead, nwValid, tlRun, nwSave } from './nuevo.js';
@@ -112,7 +113,10 @@ async function save(p, k, id, btn, forceN) {
     if (o._new) {
       const extra = k == 'med' && n.fuente == 'Carga manual' ? { validada: true } : {};
       if (k == 'ev') n.tipo = o.tipo;
+      const evS = k == 'cons' && S.evp?.sist?.length && document.getElementById('evsist')?.checked ? S.evp.sist : [];
       await db.insertRec(k, p, n, extra);
+      for (const x of evS) await db.insertRec('sist', p, { fecha: n.fecha, estudio: x.estudio, resultado: x.resultado, detalle: x.detalle, prox: '' });
+      if (k == 'cons') S.evp = null;
       if (!o._virtual) { const a = db.arrOf(p, k), i = a.indexOf(o); if (i >= 0) a.splice(i, 1) }
     } else {
       const patch = db.toDb(k, n, false); if (k == 'med' && !o.valid && n.fuente == 'Carga manual') patch.validada = true;
@@ -145,7 +149,7 @@ async function cfResolve(mine) {
   try { if (Object.keys(patch).length) await db.updateRaw(k, o, patch); S.edit = null; render(); say('Cambios guardados.') }
   catch (e) { if (e.conflict) return conflict(p, k, o, n, e.current); render(); say(e.message) }
 }
-function cancel(p) { if (p && S.edit) { const [k, id] = S.edit.split(':'), arr = { trat: p.trats, med: p.meds, cons: p.cons, sist: p.sist }[k]; if (arr) { const i = arr.findIndex(o => o.id == id && o._new); if (i >= 0) arr.splice(i, 1) } } S.edit = null; render() }
+function cancel(p) { S.evp = null; if (p && S.edit) { const [k, id] = S.edit.split(':'), arr = { trat: p.trats, med: p.meds, cons: p.cons, sist: p.sist }[k]; if (arr) { const i = arr.findIndex(o => o.id == id && o._new); if (i >= 0) arr.splice(i, 1) } } S.edit = null; render() }
 
 /* ---------- imágenes y documentos ---------- */
 function curCtx() { return cur().v == 'nuevo' ? S.nw : S.upctx }
@@ -301,6 +305,16 @@ const act = {
       <div class="row" style="margin-top:14px"><span class="sp"></span><button class="btn" data-act="lbx">Cerrar</button>${mail ? `<a class="btn pri" href="${esc(ordenMail(p, v))}" data-act="lbx">Abrir mail al paciente</a>` : ''}</div></div>`
     } catch (err) { b.disabled = false; $('#orerr').innerHTML = `<div class="err">${esc(err.message)}</div>`; return }
     render()
+  },
+  evpaste() {
+    const r = parseEvo($('#tlev').value, DOCS()); const box = $('#evres');
+    if (!r || !r.ok.length && !r.sist.length) { box.innerHTML = '<div class="err">No reconocí ningún dato. Fijate que el texto empiece con la línea "dd-mm-aaaa hh:mm - Intervino el Dr. ...".</div>'; return }
+    const setv = (id, v) => { const el = document.getElementById(id); if (el && v) el.value = v };
+    setv('cons-fecha', r.fecha); if (r.medico) setv('cons-medico', r.medico);
+    for (const [k, v] of Object.entries(r.eyes)) for (const o of ['od', 'oi']) setv(`cons-${k}-${o}`, v[o]);
+    const ob = document.getElementById('cons-obs'); if (ob && r.texto && !ob.value.includes(r.texto)) ob.value = (ob.value ? ob.value + '\n\n' : '') + 'Evolución copiada de Treelan:\n' + r.texto;
+    S.evp = { sist: r.sist };
+    box.innerHTML = `<p class="sm-t" style="margin:10px 0 4px">Completé: <b>${esc(r.ok.join(', ') || 'nada de la consulta')}</b>. El texto completo quedó en Observaciones.</p>${r.sist.length ? `<label style="display:flex;gap:8px;align-items:flex-start;font-weight:400;color:inherit;font-size:inherit;margin-top:6px"><input type="checkbox" id="evsist" checked style="width:auto;margin:3px 0 0;flex:none"><span>Al guardar, cargar también en Vigilancia sistémica:<br>${r.sist.map(x => `<b>${esc(x.estudio)}</b> (${esc(x.resultado)}): ${esc(x.detalle)}`).join('<br>')}</span></label>` : ''}`
   },
   async dbxconnect() { try { await db.dropboxIrAConectar() } catch (e) { say(e.message) } },
   impgo() { importar() }, async impver() { location.hash = 'inicio'; await start() }, impundo(b) { deshacer(b.dataset.id) },
