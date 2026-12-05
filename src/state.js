@@ -71,11 +71,11 @@ export const frCount = l => SP.fr.filter(f => l[f[0]] == 'Sí').length;
 export const evOf = (p, t) => p.evs.find(e => e.tipo == t && !e.anulado);
 export const isYes = (p, t) => evOf(p, t)?.val == 'Sí';
 /* Crecimiento: la última altura validada supera a la anterior en 0,5 mm o más.
-   No alerta en los primeros 6 meses después de un tratamiento (aumento esperable post tratamiento). */
+   No alerta en los primeros 6 meses después de una placa (aumento esperable post braquiterapia). */
 export function growth(p) {
   if (isYes(p, 'Enucleación')) return null; const v = vm(p); if (v.length < 2) return null;
   const a = v[v.length - 2], b = v[v.length - 1], d = +b.alt - +a.alt; if (d < .5) return null;
-  const t = vivos(p.trats).map(t => t.fecha).filter(f => f && f <= b.fecha).sort().pop();
+  const t = vivos(p.trats).filter(t => /^Placa/.test(t.tipo)).map(t => t.fecha).filter(f => f && f <= b.fecha).sort().pop();
   if (t && months(t, b.fecha) < 6) return null;
   return { a, b, d }
 }
