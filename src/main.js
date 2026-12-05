@@ -3,6 +3,7 @@ import './style.css';
 import { $, $$, esc, fmt, fmtTs, today, tmpId, P, S, SP, TIPOS, EVT, PERDIDO, LABEL, isAdmin, full, lesion, href, P_, imgName, imgFolder, recLabel, parseName, avNum } from './state.js';
 import * as db from './db.js';
 import { vImp, leerArchivo, importar, deshacer } from './importar.js';
+import { ORD, MEDICOS, ordenForm, ordenPDF, ordenMail } from './orden.js';
 import { vHome, vPat, vRev, readF, upRows, art, linkOpts, drawChart, drawLines, ymaxAV, resText } from './views.js';
 import { vStat, drawStat, drawKM, xlsxExport } from './stats.js';
 import { vNew, dupCheck, nwRead, nwValid, tlRun, nwSave } from './nuevo.js';
@@ -281,6 +282,24 @@ const act = {
       await put(PERDIDO, { val: 'Sí', fecha: today(), detalle: L + (nota ? '. ' + nota : '') });
       dlg.close(); say('Listo: ya no aparece en las alertas.')
     } catch (err) { b.disabled = false; $('#finerr').innerHTML = `<div class="err">${esc(err.conflict ? 'Otro usuario cambió este paciente. Cerrá, actualizá y volvé a intentar.' : err.message)}</div>`; return }
+    render()
+  },
+  odmore() { S.odMore = (S.odMore || 6) + 20; render() },
+  orden(b) { const p = P_(b.dataset.p); if (!p) return; dlg.innerHTML = ordenForm(p); if (!dlg.open) dlg.showModal() },
+  async ordpdf(b) {
+    const p = P_(b.dataset.p); if (!p) return;
+    const v = { firm: $('#orf').value, fecha: $('#ord').value || today(), items: $('#ori').value.trim(), dx: $('#orx').value.trim() };
+    if (!v.items) { $('#orerr').innerHTML = '<div class="err">Escribí al menos un estudio.</div>'; return }
+    b.disabled = true;
+    try {
+      const r = await ordenPDF(p, v), a = document.createElement('a'); a.href = URL.createObjectURL(r.blob); a.download = r.nombre; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60e3);
+      await db.insertRec('sist', p, { fecha: v.fecha, estudio: ORD, resultado: 'Sin dato', detalle: `Orden emitida, firma ${MEDICOS[v.firm].nombre}: ${v.items.split('\n').filter(Boolean).join(' + ')}`, prox: '' });
+      const mail = String(p.mail || '').includes('@');
+      dlg.innerHTML = `<div class="dlg" style="max-width:520px"><h2>Orden lista</h2><p>Se descargó <b>${esc(r.nombre)}</b>. Revisala antes de mandarla.${r.sinFirma ? ' <span class="chip am">sin firma</span> Todavía no se cargó la firma del médico en la base.' : ''}</p>
+      <p class="mut">Quedó registrada en Diagnóstico › Vigilancia sistémica, y el aviso vuelve en 6 meses.</p>
+      ${mail ? `<p class="mut">El botón abre un mail para ${esc(p.mail)} con el texto listo: adjuntá el PDF que se descargó y envialo.</p>` : '<p class="note">El paciente no tiene mail cargado: cargalo en Datos del paciente para enviarle la orden.</p>'}
+      <div class="row" style="margin-top:14px"><span class="sp"></span><button class="btn" data-act="lbx">Cerrar</button>${mail ? `<a class="btn pri" href="${esc(ordenMail(p, v))}" data-act="lbx">Abrir mail al paciente</a>` : ''}</div></div>`
+    } catch (err) { b.disabled = false; $('#orerr').innerHTML = `<div class="err">${esc(err.message)}</div>`; return }
     render()
   },
   async dbxconnect() { try { await db.dropboxIrAConectar() } catch (e) { say(e.message) } },
