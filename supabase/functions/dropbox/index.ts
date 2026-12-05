@@ -50,9 +50,45 @@ async function rpc(path: string, body: unknown) {
 }
 const meta = (m: any) => ({ id: m.id, name: m.name, path: m.path_display, content_hash: m.content_hash, size: m.size, client_modified: m.client_modified });
 
+const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+async function guardarBackup(req: Request, a: any) {
+  const pass = Deno.env.get("BACKUP_PASSPHRASE") ?? "";
+  if (pass.length < 12) return fail("Falta configurar BACKUP_PASSPHRASE en los secretos de las funciones.", 500);
+  const esperado = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pass)));
+  if ((req.headers.get("x-backup-auth") ?? "") !== esperado) return fail("No autorizado.", 401);
+  const nombre = String(a.nombre ?? "");
+  if (!/^registro-tumores-\d{4}-\d{2}-\d{2}\.dump\.gpg$/.test(nombre)) return fail("Nombre de copia inválido.");
+  const dir = Deno.env.get("BACKUP_DROPBOX_FOLDER") ?? "/AI/Backups registro tumores";
+  const r = await fetch("https://content.dropboxapi.com/2/files/upload", {
+    method: "POST",
+    headers: { ...base(await token()), "content-type": "application/octet-stream", "Dropbox-API-Arg": arg({ path: dir + "/" + nombre, mode: "overwrite", mute: true }) },
+    body: req.body,
+  });
+  const t = await r.text();
+  if (!r.ok) return fail("Dropbox no aceptó la copia: " + t.slice(0, 200), 502);
+  const subido = JSON.parse(t);
+  // Se guardan las copias de los últimos 35 días y la del día 1 de cada mes, sin límite.
+  const borradas: string[] = [];
+  try {
+    let j = await rpc("files/list_folder", { path: dir });
+    const todos: any[] = [...j.entries];
+    while (j.has_more) { j = await rpc("files/list_folder/continue", { cursor: j.cursor }); todos.push(...j.entries); }
+    const limite = new Date(Date.now() - 35 * 864e5).toISOString().slice(0, 10);
+    for (const e of todos) {
+      const m = /^registro-tumores-(\d{4}-\d{2}-(\d{2}))\.dump\.gpg$/.exec(e.name);
+      if (e[".tag"] === "file" && m && m[1] < limite && m[2] !== "01") { await rpc("files/delete_v2", { path: e.path_lower }); borradas.push(e.name); }
+    }
+  } catch (_) { /* la limpieza puede esperar a mañana */ }
+  return json({ ok: true, nombre: subido.name, tamano: subido.size, borradas });
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   try {
+    // Copia de seguridad nocturna (GitHub Actions): sube el volcado ya cifrado a la carpeta de copias.
+    // No hay usuario: se autoriza con la huella SHA-256 de la contraseña de las copias (secreto BACKUP_PASSPHRASE).
+    const xa0 = req.headers.get("x-args");
+    if (xa0 && JSON.parse(decodeURIComponent(xa0)).accion === "guardar_backup") return await guardarBackup(req, JSON.parse(decodeURIComponent(xa0)));
     // Solo usuarios activos del registro.
     const pub = req.headers.get("apikey") || Deno.env.get("SUPABASE_ANON_KEY") || "";
     const sb = createClient(Deno.env.get("SUPABASE_URL")!, pub, { global: { headers: { Authorization: req.headers.get("Authorization") ?? "" } } });

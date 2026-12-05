@@ -1,6 +1,14 @@
-# Copia de seguridad nocturna: vuelca toda la base, la cifra y la sube a Dropbox.
+# Copia de seguridad nocturna: vuelca toda la base, la cifra y la guarda en Dropbox
+# (por medio de la función "dropbox" de Supabase, que es la única que tiene acceso a Dropbox).
 # De paso mantiene despierta la base gratuita de Supabase (se pausa tras 7 días sin uso).
 # Si falla, GitHub le manda un mail al dueño del repositorio.
+#
+# Configuración (una sola vez):
+#   Secretos del repositorio: SUPABASE_DB_URL (cadena "Session pooler" con la contraseña de la base)
+#                             BACKUP_PASSPHRASE (contraseña de las copias; la misma va en los secretos de las funciones de Supabase)
+#   Variable del repositorio: BACKUP_ACTIVO = si
+# Para abrir una copia: gpg --decrypt registro-tumores-AAAA-MM-DD.dump.gpg > base.dump  (pide la contraseña)
+#                       y luego pg_restore sobre una base nueva.
 name: Backup nocturno
 on:
   schedule:
@@ -10,22 +18,18 @@ permissions:
   contents: read
 jobs:
   backup:
-    # Se activa cuando la variable BACKUP_ACTIVO del repositorio vale "si" (después de cargar los secretos).
     if: vars.BACKUP_ACTIVO == 'si'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       DB_URL: ${{ secrets.SUPABASE_DB_URL }}
       BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
-      DBX_KEY: ${{ secrets.DROPBOX_APP_KEY }}
-      DBX_SECRET: ${{ secrets.DROPBOX_APP_SECRET }}
-      DBX_REFRESH: ${{ secrets.DROPBOX_REFRESH_TOKEN }}
-      DBX_FOLDER: ${{ vars.BACKUP_DROPBOX_FOLDER || '/AI/Backups registro tumores' }}
       PG_IMAGE: ${{ vars.PG_IMAGE || 'postgres:17' }}
     steps:
+      - uses: actions/checkout@v4
       - name: Comprobar configuración
         run: |
-          for v in DB_URL BACKUP_PASSPHRASE DBX_KEY DBX_SECRET DBX_REFRESH; do
+          for v in DB_URL BACKUP_PASSPHRASE; do
             [ -n "${!v}" ] || { echo "Falta el secreto $v"; exit 1; }
           done
       - name: Volcar la base
@@ -38,16 +42,18 @@ jobs:
       - name: Cifrar
         run: |
           set -euo pipefail
-          F="registro-tumores-$(date -u +%Y-%m-%d).dump.gpg"
-          gpg --batch --yes --symmetric --cipher-algo AES256 --passphrase "$BACKUP_PASSPHRASE" -o "$F" base.dump
+          F="registro-tumores-$(TZ=America/Argentina/Buenos_Aires date +%Y-%m-%d).dump.gpg"
+          gpg --batch --yes --symmetric --cipher-algo AES256 --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" -o "$F" base.dump
           rm base.dump
           echo "F=$F" >> "$GITHUB_ENV"
-      - name: Subir a Dropbox
+      - name: Guardar en Dropbox
         run: |
           set -euo pipefail
-          TOKEN=$(curl -sS --fail https://api.dropboxapi.com/oauth2/token \
-            -d grant_type=refresh_token -d "refresh_token=$DBX_REFRESH" -d "client_id=$DBX_KEY" -d "client_secret=$DBX_SECRET" | jq -r .access_token)
-          ARG=$(jq -cn --arg p "$DBX_FOLDER/$F" '{path:$p,mode:"overwrite",mute:true}')
-          curl -sS --fail -X POST https://content.dropboxapi.com/2/files/upload \
-            -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/octet-stream" -H "Dropbox-API-Arg: $ARG" \
-            --data-binary @"$F" | jq '{name, size, server_modified}'
+          URL=$(grep '^VITE_SUPABASE_URL=' .env.production | cut -d= -f2-)
+          KEY=$(grep '^VITE_SUPABASE_ANON_KEY=' .env.production | cut -d= -f2-)
+          AUTH=$(printf %s "$BACKUP_PASSPHRASE" | sha256sum | cut -d' ' -f1)
+          ARGS=$(jq -cn --arg n "$F" '{accion:"guardar_backup",nombre:$n}' | jq -sRr @uri)
+          curl -sS --fail-with-body -X POST "$URL/functions/v1/dropbox" \
+            -H "apikey: $KEY" -H "x-backup-auth: $AUTH" -H "x-args: $ARGS" -H "Content-Type: application/octet-stream" \
+            --data-binary @"$F" | tee respuesta.json
+          jq -e '.ok == true' respuesta.json > /dev/null
