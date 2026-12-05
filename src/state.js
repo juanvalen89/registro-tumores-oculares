@@ -93,10 +93,11 @@ export const recLabel = (p, v) => { if (!v) return 'Sin vincular'; const [k, id]
 /* Propone fecha, tipo y ojo a partir del nombre del archivo ("240315 rfg od"). */
 export function parseName(name, lastModified) {
   const nm = name.toLowerCase(), ext = (nm.match(/\.[^.]+$/) || [''])[0];
-  const m = nm.match(/(?:^|\D)(\d{2})(\d{2})(\d{2})(?:\D|$)/); let fecha = '';
+  const m = nm.match(/(?:^|\D)(\d{2})(\d{2})(\d{2})(?:\D|$)/); let fecha = '', fechaArchivo = false;
   if (m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31) fecha = (+m[1] >= 90 ? '19' : '20') + m[1] + '-' + m[2] + '-' + m[3];
-  if (!fecha && lastModified) { const d = new Date(lastModified); if (!isNaN(d)) fecha = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) }
-  const tipo = Object.keys(TIPOS).find(k => new RegExp('\\b' + k + '\\b').test(nm)) || (/b.?scan|ecograf/.test(nm) ? 'eco' : /retino|fondo/.test(nm) ? 'rfg' : 'foto');
-  const ojo = /\bod\b/.test(nm) ? 'OD' : /\boi\b/.test(nm) ? 'OI' : /\bao\b/.test(nm) ? 'AO' : '';
-  return { ext, fecha, tipo, ojo }
+  if (!fecha && lastModified) { const d = new Date(lastModified); if (!isNaN(d)) { fecha = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); fechaArchivo = true } }
+  const eco = /(^|[^a-z])(right|left)([^a-z]|$)/.test(nm); // exportación del ecógrafo: Apellido_Nombre_Right (2).jpg
+  const tipo = Object.keys(TIPOS).find(k => new RegExp('\\b' + k + '\\b').test(nm)) || (eco || /b.?scan|ecograf/.test(nm) ? 'eco' : /retino|fondo/.test(nm) ? 'rfg' : 'foto');
+  const ojo = /\bod\b/.test(nm) || /(^|[^a-z])right([^a-z]|$)/.test(nm) ? 'OD' : /\boi\b/.test(nm) || /(^|[^a-z])left([^a-z]|$)/.test(nm) ? 'OI' : /\bao\b/.test(nm) ? 'AO' : '';
+  return { ext, fecha, fechaArchivo, tipo, ojo }
 }

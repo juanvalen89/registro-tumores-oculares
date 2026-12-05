@@ -175,10 +175,10 @@ async function uploadAll(p, ctx, btn) {
 async function dbxFind(p, btn) {
   btn.disabled = true; btn.textContent = 'Buscando…'; const ctx = S.upctx;
   try {
-    const r = await db.dbx('buscar', { hc: p.hc }), linked = new Set(P.flatMap(q => [...q.imgs, ...q.docs]).filter(i => !i.anulado).map(i => i.dropboxId));
+    const r = await db.dbx('buscar', { hc: p.hc, ape: p.ape, nom: p.nom }), linked = new Set(P.flatMap(q => [...q.imgs, ...q.docs]).filter(i => !i.anulado).map(i => i.dropboxId));
     const nu = r.archivos.filter(a => !linked.has(a.id) && !ctx.files.some(f => f.existing?.id == a.id));
-    for (const a of nu) { const pn = parseName(a.name, a.client_modified); const c = p.cons.find(c => c.fecha == pn.fecha && !c.anulado), e = p.ecos.find(e => e.fecha == pn.fecha); ctx.files.push({ existing: { id: a.id, path: a.path, hash: a.content_hash, size: a.size, name: a.name }, orig: a.name, ext: pn.ext, hash: a.content_hash, fecha: pn.fecha, tipo: pn.tipo, ojo: pn.ojo, vinc: pn.tipo == 'eco' && e ? 'eco:' + e.id : c ? 'cons:' + c.id : e ? 'eco:' + e.id : '', dup: '' }) }
-    ctx.msg = nu.length ? `${nu.length} archivos de la HC ${p.hc} encontrados en Dropbox y todavía sin vincular. Revisá tipo, fecha y ojo, quitá los que no correspondan y confirmá.` : `No hay archivos nuevos de la HC ${p.hc} en Dropbox (${r.archivos.length} ya vinculados o ninguno encontrado).`; ctx.msgc = 'note'
+    for (const a of nu) { const pn = parseName(a.name, a.client_modified); const c = p.cons.find(c => c.fecha == pn.fecha && !c.anulado), e = p.ecos.find(e => e.fecha == pn.fecha); ctx.files.push({ existing: { id: a.id, path: a.path, hash: a.content_hash, size: a.size, name: a.name }, orig: a.name, ext: pn.ext, hash: a.content_hash, fecha: pn.fecha, tipo: pn.tipo, ojo: pn.ojo, porNombre: !!a.por_nombre, fechaArchivo: pn.fechaArchivo, vinc: pn.tipo == 'eco' && e ? 'eco:' + e.id : c ? 'cons:' + c.id : e ? 'eco:' + e.id : '', dup: '' }) }
+    ctx.msg = nu.length ? `${nu.length} archivos de la HC ${p.hc} (o con el nombre del paciente) encontrados en Dropbox y todavía sin vincular. Revisá tipo, fecha y ojo, quitá los que no correspondan y confirmá.` : `No hay archivos nuevos de la HC ${p.hc} en Dropbox (${r.archivos.length} ya vinculados o ninguno encontrado).`; ctx.msgc = 'note'
   } catch (e) { ctx.msg = e.message; ctx.msgc = 'err' }
   render()
 }

@@ -164,6 +164,21 @@ Deno.serve(async (req) => {
           j = await rpc("files/search/continue_v2", { cursor: j.cursor });
         }
       }
+      // Ecografías exportadas por el ecógrafo sin HC: "Apellido_Nombre_Right (2).jpg" (Right = OD, Left = OI).
+      const sinAcento = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+      const ape = sinAcento(String(a.ape || "")).replace(/[^a-z ]/g, " ").trim(), nom = sinAcento(String(a.nom || "")).replace(/[^a-z ]/g, " ").trim().split(/\s+/)[0] || "";
+      if (ape.length >= 2 && nom.length >= 2) {
+        const pat = new RegExp("^" + ape.split(/\s+/).join("[ _-]+") + "[ _-]+" + nom + "[ _-]+(right|left)\\b|^" + ape.split(/\s+/).join("[ _-]+") + "[ _-]+" + nom + "[ _-]+(right|left)[_ (.]", "i");
+        const vistos = new Set(out.map((o) => o.id));
+        for (const root of roots) {
+          let j = await rpc("files/search_v2", { query: ape.split(/\s+/)[0] + " " + nom, options: { path: root, max_results: 200, filename_only: true, file_status: "active" } });
+          for (let n = 0; n < 5; n++) {
+            for (const m of j.matches) { const md = m.metadata?.metadata; if (md?.[".tag"] === "file" && pat.test(sinAcento(md.name)) && !vistos.has(md.id)) { vistos.add(md.id); out.push({ ...meta(md), por_nombre: true }); } }
+            if (!j.has_more) break;
+            j = await rpc("files/search/continue_v2", { cursor: j.cursor });
+          }
+        }
+      }
       return json({ archivos: out });
     }
     return fail("Acción desconocida.");
