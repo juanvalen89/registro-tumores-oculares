@@ -15,7 +15,7 @@ let uid = 1; export const tmpId = () => 'nuevo' + (uid++);
 
 export const TIPOS = { rfg: 'Retinografía', eco: 'Ecografía', oct: 'OCT', foto: 'Foto clínica', ubm: 'UBM', otro: 'Otro' };
 export const SN = ['Sin dato', 'Sí', 'No'];
-export const PERDIDO = 'Pérdida de seguimiento';
+export const PERDIDO = 'Fin de seguimiento';
 export const EVT = ['Recidiva', 'Metástasis', 'Enucleación', 'Retinopatía por radiación', 'Fallecimiento', PERDIDO];
 export const NV = '<span class="chip">nuevo</span>';
 
@@ -73,7 +73,7 @@ export const isYes = (p, t) => evOf(p, t)?.val == 'Sí';
 export function growth(p) { if (isYes(p, 'Enucleación')) return null; const v = vm(p); if (v.length < 2) return null; const a = v[v.length - 2], b = v[v.length - 1], d = +b.alt - +a.alt; return d >= .5 ? { a, b, d } : null }
 export function alerts(p) {
   // solo pacientes en seguimiento: con algún registro en los últimos 3 años (los históricos de Access no alertan)
-  const out = [], ld0 = lastDate(p); if (isYes(p, 'Fallecimiento') || isYes(p, PERDIDO) || !ld0 || months(ld0, today()) >= 36) return out; const g = growth(p);
+  const out = [], ld0 = lastDate(p); if (isYes(p, 'Fallecimiento') || isYes(p, PERDIDO) || isYes(p, 'Pérdida de seguimiento') || !ld0 || months(ld0, today()) >= 36) return out; const g = growth(p);
   if (g) out.push({ c: 'co', tab: 'graficos', t: `Altura subió ${dec(g.d.toFixed(1))} mm entre ${fmt(g.a.fecha)} y ${fmt(g.b.fecha)}` });
   const ld = lastDate(p), cp = vivos(p.cons).filter(c => c.prox).sort((a, b) => b.fecha.localeCompare(a.fecha))[0];
   if (cp && cp.prox < today() && ld < cp.prox) out.push({ c: 'am', tab: 'evoluciones', t: `Control vencido el ${fmt(cp.prox)}` });

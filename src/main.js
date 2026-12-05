@@ -260,10 +260,27 @@ const act = {
   pg(b) { S.page = (S.page || 0) + +b.dataset.d; render(); scrollTo(0, 0) },
   cfmine() { cfResolve(true) }, cfdrop() { cfResolve(false) },
   logout() { db.signOut() }, reload() { start() }, refresh() { refresh() }, pw() { pwDialog() },
-  async perdido(b) {
-    const p = P_(b.dataset.p); if (!p || !confirm(`¿Marcar a ${full(p)} como pérdida de seguimiento (se atiende en otro lado)? Deja de aparecer en las alertas. Queda registrado como evento y se puede revertir desde Diagnóstico › Eventos.`)) return;
-    const n = { tipo: PERDIDO, val: 'Sí', fecha: today(), detalle: 'No volvió a la consulta; probablemente se atiende en otro lado (marcado desde alertas)' };
-    try { const e = p.evs.find(x => x.tipo == PERDIDO && !x.anulado); if (e) await db.updateRec('ev', e, { ...e, ...n }); else await db.insertRec('ev', p, n); say('Listo: ya no aparece en las alertas.') } catch (err) { say(err.conflict ? 'Otro usuario cambió este paciente. Actualizá los datos.' : err.message) }
+  perdido(b) {
+    const p = P_(b.dataset.p); if (!p) return; S.fin = { pid: p.id };
+    const ops = [['no', 'No vuelve: se atiende en otro lado'], ['fall', 'Falleció'], ['met', 'Metástasis: sigue con oncología'], ['otro', 'Otro motivo']];
+    dlg.innerHTML = `<div class="dlg"><h2>Quitar alertas de ${esc(full(p))}</h2><p class="mut">Deja de aparecer en las alertas. Queda registrado como evento, con tu nombre y la fecha, y se puede revertir desde Diagnóstico › Eventos.</p>
+    <div class="fld"><label>Motivo</label><div>${ops.map(([v, l], i) => `<label style="display:flex;align-items:center;gap:8px;font-weight:400;margin:6px 0;color:inherit;font-size:inherit"><input type="radio" name="finm" value="${v}" ${i ? '' : 'checked'} style="width:auto;margin:0;flex:none"> ${l}</label>`).join('')}</div></div>
+    <div class="fld"><label for="finf">Fecha del fallecimiento o de la metástasis (si la sabés)</label><input type="date" id="finf"></div>
+    <div class="fld"><label for="finn">Nota (opcional)</label><input id="finn" placeholder="Por ejemplo: se atiende en el Hospital X"></div><div id="finerr"></div>
+    <div class="row" style="margin-top:14px"><span class="sp"></span><button class="btn" data-act="lbx">Cancelar</button><button class="btn pri" data-act="finok">Quitar alertas</button></div></div>`;
+    if (!dlg.open) dlg.showModal()
+  },
+  async finok(b) {
+    const p = P_(S.fin?.pid); if (!p) return; const m = $('input[name=finm]:checked', dlg).value, f = $('#finf').value, nota = $('#finn').value.trim();
+    const L = { no: 'No vuelve: se atiende en otro lado', fall: 'Falleció', met: 'Metástasis: sigue con oncología', otro: 'Otro motivo' }[m];
+    const put = async (tipo, n) => { const e = p.evs.find(x => x.tipo == tipo && !x.anulado); if (e) await db.updateRec('ev', e, { ...e, ...n }); else await db.insertRec('ev', p, { tipo, ...n }) };
+    b.disabled = true;
+    try {
+      if (m == 'fall') await put('Fallecimiento', { val: 'Sí', fecha: f || '', detalle: nota });
+      if (m == 'met') { const e = p.evs.find(x => x.tipo == 'Metástasis' && !x.anulado); await put('Metástasis', { val: 'Sí', fecha: f || e?.fecha || '', detalle: nota || e?.detalle || '' }) }
+      await put(PERDIDO, { val: 'Sí', fecha: today(), detalle: L + (nota ? '. ' + nota : '') });
+      dlg.close(); say('Listo: ya no aparece en las alertas.')
+    } catch (err) { b.disabled = false; $('#finerr').innerHTML = `<div class="err">${esc(err.conflict ? 'Otro usuario cambió este paciente. Cerrá, actualizá y volvé a intentar.' : err.message)}</div>`; return }
     render()
   },
   async dbxconnect() { try { await db.dropboxIrAConectar() } catch (e) { say(e.message) } },
