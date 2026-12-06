@@ -5,6 +5,7 @@ import * as db from './db.js';
 import { vImp, leerArchivo, importar, deshacer } from './importar.js';
 import { ORD, MEDICOS, ordenForm, ordenPDF, ordenMail } from './orden.js';
 import { parseEvo } from './evolucion.js';
+import { faltan, avisos } from './validar.js';
 import { vHome, vPat, vRev, readF, upRows, art, linkOpts, drawChart, drawLines, ymaxAV, resText } from './views.js';
 import { vStat, drawStat, drawKM, xlsxExport } from './stats.js';
 import { vNew, dupCheck, nwRead, nwValid, tlRun, nwSave } from './nuevo.js';
@@ -31,7 +32,8 @@ async function start() {
   $('#who').textContent = S.me.nombre + (isAdmin() ? ' · administrador' : '');
   render();
   try { const m = await db.dropboxTerminarConexion(); if (m) say(m) } catch (e) { say('No se pudo conectar Dropbox: ' + e.message) }
-  db.dropboxEstado().then(() => { foot(); if (/imagenes|documentacion|nuevo|inicio/.test(location.hash) && !S.edit) render() });
+  db.dropboxEstado().then(() => { if (isAdmin() && S.dropbox?.conectado) db.backupEstado().then(() => { foot(); if (cur().v == 'inicio' && !S.edit) render() });
+    foot(); if (/imagenes|documentacion|nuevo|inicio/.test(location.hash) && !S.edit) render() });
   if (S.recovery) { S.recovery = false; pwDialog(true) }
 }
 async function boot() {
@@ -41,21 +43,81 @@ async function boot() {
   if (session) start(); else vLogin()
 }
 S.render = () => { if (cur().v == 'importar') render() };
-function foot() { $('#importlink').hidden = !isAdmin(); $('#footinfo').innerHTML = S.cargado ? `Datos actualizados ${fmtTs(S.cargadoEn)} · Dropbox ${S.dropbox ? (S.dropbox.conectado ? 'conectado' : '<b>sin conectar</b>' + (isAdmin() ? ' <button class="btn sm" data-act="dbxconnect">Conectar Dropbox</button>' : '')) : '…'}` : '' }
+const bk = () => { const b = S.backup; if (!isAdmin() || !b) return ''; if (b.error) return ` · Último backup: <b>sin datos</b> (${esc(b.error)})`; if (!b.ultimo) return ' · Último backup: <b>ninguno</b>'; return ` · Último backup: ${b.horas > 36 ? '<b>' : ''}${fmtTs(b.ultimo.fecha)}${b.horas > 36 ? '</b>' : ''}` };
+// Aviso al administrador en el inicio si el backup nocturno no corrió (más de 36 horas o ninguno)
+const bkWarn = () => { const b = S.backup; if (!isAdmin() || !b || b.error) return ''; if (b.ultimo && b.horas <= 36) return ''; return `<div class="err" role="alert"><b>El backup nocturno no está corriendo.</b> ${b.ultimo ? `El último es del ${esc(fmtTs(b.ultimo.fecha))} (hace ${Math.floor(b.horas / 24)} días).` : 'No hay ninguna copia en Dropbox.'} Revisá en GitHub, pestaña Actions, el flujo "Backup nocturno": si falló, ahí dice por qué.</div>` };
+function foot() { $('#importlink').hidden = !isAdmin(); $('#footinfo').innerHTML = S.cargado ? `Datos actualizados ${fmtTs(S.cargadoEn)} · Dropbox ${S.dropbox ? (S.dropbox.conectado ? 'conectado' : '<b>sin conectar</b>' + (isAdmin() ? ' <button class="btn sm" data-act="dbxconnect">Conectar Dropbox</button>' : '')) : '…'}${bk()}` : '' }
 async function refresh(silent) {
-  if (S.busy) return; S.busy = true;
-  try { await db.loadAll(); if (!silent) say('Datos actualizados.'); if (!S.edit && !S.nw) render() } catch (e) { if (!silent) say(e.message) } finally { S.busy = false }
+  if (S.busy) return; if (S.edit) { if (!silent) say('Guardá o cancelá lo que estás editando y después tocá Actualizar.'); return } S.busy = true;
+  try { const n = await db.loadChanges(); if (!silent) say(n < 0 ? 'Datos actualizados.' : n ? `Datos actualizados: ${n == 1 ? 'un paciente con cambios' : n + ' pacientes con cambios'}.` : 'No hay cambios nuevos.'); if (!S.edit && !S.nw) render() } catch (e) { if (!silent) say(e.message) } finally { S.busy = false }
 }
 let lastAct = Date.now();
 ['click', 'keydown', 'pointermove'].forEach(e => addEventListener(e, () => lastAct = Date.now(), { passive: true }));
-setInterval(() => { if (S.me && Date.now() - lastAct > 60 * 60e3) { db.signOut(); vLogin('La sesión se cerró por inactividad.') } }, 60e3);
+setInterval(() => { if (S.me && Date.now() - lastAct > 60 * 60e3) { snapDraft(); const nd = Object.keys(drafts()).length; db.signOut(); vLogin('La sesión se cerró por inactividad.' + (nd ? ' Lo que estabas escribiendo quedó guardado como borrador: aparece al volver a entrar.' : '')) } }, 60e3);
+// aviso antes de cerrar o recargar con algo escrito sin guardar
+addEventListener('beforeunload', e => { snapDraft(); if ((S.edit && S.dirty) || (S.nw && (S.nw.pac.hc || S.nw.pac.ape || S.nw.files.length))) { e.preventDefault(); e.returnValue = '' } });
+let dT = 0;
+['input', 'change'].forEach(ev => document.addEventListener(ev, e => { if (S.edit && e.target.closest && e.target.closest('.edit')) { S.dirty = true; clearTimeout(dT); dT = setTimeout(snapDraft, 600) } }));
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.cargado && !S.edit && !S.nw && !dlg.open && Date.now() - S.cargadoEn > 5 * 60e3) refresh(true) });
+
+
+/* ---------- borradores: lo escrito no se pierde ----------
+   Mientras se edita, el formulario se copia en el almacenamiento de esta pestaña del navegador
+   (se borra al cerrarla y es propio de cada usuario). Al cambiar de pestaña o de paciente, al cerrarse
+   la sesión por inactividad o al recargar, el texto queda como borrador y se recupera al volver. */
+const BK = () => 'borradores:' + (S.me?.id || '');
+const DK = { cons: 'Consulta', pac: 'Datos del paciente', les: 'Lesión', trat: 'Tratamiento', med: 'Medición', ev: 'Evento', hal: 'Hallazgos ecográficos', sist: 'Estudio sistémico' };
+const DTAB = { cons: 'evoluciones', pac: 'datos' };
+function drafts() { try { return JSON.parse(sessionStorage.getItem(BK()) || '{}') } catch (e) { return {} } }
+function putDrafts(d) { try { Object.keys(d).length ? sessionStorage.setItem(BK(), JSON.stringify(d)) : sessionStorage.removeItem(BK()) } catch (e) { } }
+function editKey(p) { if (!S.edit || !p) return null; let [k, id] = S.edit.split(':'); const o = findRec(p, k, k == 'pac' ? p.id : id); if (k == 'pac') id = p.id; return { k, id, key: p.id + '|' + k + '|' + (o?._new && !o._virtual ? 'nuevo' : id), o } }
+function snapDraft() {
+  // usa el paciente cuya ficha está en pantalla (S.curPid), no la dirección nueva: al cambiar de página el formulario viejo sigue en pantalla
+  if (!S.edit || !S.dirty || !S.me || !S.curPid) return; const p = P_(S.curPid); if (!p) return;
+  const e = editKey(p); if (!e || !$('.edit')) return; let n; try { n = readForm(e.k) } catch (x) { return }
+  const d = drafts(); d[e.key] = { pid: p.id, k: e.k, id: e.id, nuevo: !!e.o?._new && !e.o?._virtual, version: e.o?.version ?? null, n, fecha: n.fecha || e.o?.fecha || '', cuando: Date.now() }; putDrafts(d)
+}
+function dropDraft(p) { const e = editKey(p); if (!e) return; const d = drafts(); delete d[e.key]; putDrafts(d); S.dirty = false }
+function setV(id, v) { const el = document.getElementById(id); if (!el || v == null) return; if (el.type == 'checkbox') el.checked = !!v; else { if (el.tagName == 'SELECT' && v !== '' && ![...el.options].some(o => o.value == v)) el.add(new Option(v, v)); el.value = v } }
+function fillForm(k, n) {
+  if (k == 'cons') { for (const f of [...SP.cons1, ...SP.cons2]) setV('cons-' + f[0], n[f[0]]); for (const [e] of SP.eyes) { setV('cons-' + e + '-od', n[e]?.od); setV('cons-' + e + '-oi', n[e]?.oi) } return }
+  if (k == 'hal') { for (const f of SP.hal) setV('hal-' + f[0], n.hal?.[f[0]]); return }
+  const sp = k == 'trat' ? [...SP.trat, ...SP.placa] : k == 'les' ? [...SP.les, ...SP.fr] : k == 'ev' ? SP.ev.slice(1) : SP[k] || [];
+  for (const f of sp) if (!f[4]?.ro) setV(k + '-' + f[0], n[f[0]])
+}
+function restoreDraft(p) {
+  const e = editKey(p); if (!e || !$('.edit')) return; const d = drafts()[e.key]; if (!d) return;
+  fillForm(e.k, d.n); S.dirty = true;
+  if (!d.nuevo && d.version != null && e.o && e.o.version != d.version && !S.draftWarned) { S.draftWarned = e.key; say('Ojo: otro médico cambió este registro después de tu borrador. Revisalo antes de guardar: lo que guardes reemplaza su versión (la anterior queda en el historial).') }
+}
+function draftBanner(pid) {
+  const own = Object.entries(drafts()).filter(([key, d]) => (!pid || d.pid == pid) && P_(d.pid) && !(S.edit && editKey(P_(d.pid))?.key == key));
+  if (!own.length) return '';
+  return `<div class="warn" role="status"><b>${own.length == 1 ? 'Tenés un borrador sin guardar' : `Tenés ${own.length} borradores sin guardar`}</b>${own.map(([key, d]) => { const q = P_(d.pid); return `<div class="row" style="margin-top:6px"><span>${pid ? '' : `<b>${esc(full(q))}</b> · `}${esc(DK[d.k] || d.k)}${d.nuevo ? ' nueva' : ''}${d.fecha ? ' del ' + fmt(d.fecha) : ''} <span class="mut sm-t">(escrito a las ${fmtTs(d.cuando).slice(-5)})</span></span><span class="sp"></span><button class="btn sm pri" data-act="draftgo" data-key="${esc(key)}">Seguir editando</button><button class="btn sm" data-act="draftdrop" data-key="${esc(key)}">Descartar</button></div>` }).join('')}</div>`
+}
+function draftGo(key) {
+  const d = drafts()[key], p = d && P_(d.pid); if (!p) return; if (S.edit) { snapDraft(); cancel(p) }
+  if (d.nuevo) {
+    const o = { id: tmpId(), _new: 1, revs: [], anulado: null };
+    if (d.k == 'cons') { Object.assign(o, { hist: false }); SP.eyes.forEach(([e]) => o[e] = { od: '', oi: '' }) }
+    if (d.k == 'med') Object.assign(o, { valid: null, desc: false });
+    db.arrOf(p, d.k).push(o);
+    // el borrador de un registro nuevo pasa a la clave del nuevo formulario
+    const all = drafts(); delete all[key]; putDrafts(all); S.edit = d.k + ':' + o.id; S.dirty = true;
+    const nk = editKey(p).key; const a2 = drafts(); a2[nk] = d; putDrafts(a2)
+  } else {
+    const o = findRec(p, d.k, d.id); if (!o || o.anulado) { say('Ese registro ya no existe o fue anulado: el borrador no se puede aplicar.'); const all = drafts(); delete all[key]; putDrafts(all); render(); return }
+    S.edit = d.k == 'pac' ? 'pac' : d.k + ':' + d.id; S.dirty = true
+  }
+  const tab = DTAB[d.k] || 'diagnostico', h = href(p, tab);
+  if (location.hash != h) { S.keepEdit = true; location.hash = h } else render()
+}
 
 /* ---------- render y navegación ---------- */
 let ro = null, audBusy = false;
 function cur() { const h = location.hash.slice(1) || 'inicio', m = h.match(/^p\/([\w-]+)\/(\w+)$/); return m ? { v: 'pat', id: m[1], p: P_(m[1]), tab: m[2] } : { v: h } }
 function render() {
-  if (!S.cargado) return; const c = cur(); if (ro) { ro.disconnect(); ro = null }
+  if (!S.cargado) return; snapDraft(); const c = cur(); if (ro) { ro.disconnect(); ro = null }
   $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.r == (c.v == 'pat' ? 'inicio' : c.v)));
   document.title = 'Registro de tumores oculares';
   if (c.v == 'pat') {
@@ -68,6 +130,8 @@ function render() {
   }
   else { S.curPid = null; if (c.v == 'nuevo') app.innerHTML = vNew(); else if (c.v == 'revision') app.innerHTML = vRev(); else if (c.v == 'importar') app.innerHTML = vImp(); else if (c.v == 'estadistica') { app.innerHTML = vStat(); if ($('#stfig')) { ro = new ResizeObserver(() => { drawStat(); drawKM() }); ro.observe($('#stfig')); $('#kmfig') && ro.observe($('#kmfig')) } } else app.innerHTML = vHome() }
   if (c.v == 'pat' && S.edit) { const e = $('.edit'); e && e.scrollIntoView({ block: 'nearest' }) }
+  if (c.v == 'pat' && c.p) { restoreDraft(c.p); const b = draftBanner(c.p.id); if (b) $('.ph').insertAdjacentHTML('beforebegin', b) }
+  else if (c.v == 'inicio' || !c.v) { const b = bkWarn() + draftBanner(); if (b) app.insertAdjacentHTML('afterbegin', b) }
   foot(); hydrate()
 }
 async function openPatient(id) {
@@ -85,7 +149,7 @@ async function hydrate() {
   for (const e of $$('img[data-full]')) if (!e.dataset.done) { e.dataset.done = 1; db.tempLink(e.dataset.dbx).then(l => { const i = new Image(); i.onload = () => { e.src = l }; i.src = l }, () => { }) }
 }
 let lastH = location.hash;
-addEventListener('hashchange', () => { const base = h => h.replace(/\/\w+$/, ''), keep = base(lastH) == base(location.hash); lastH = location.hash; if (!keep) { dropNew(); S.edit = null } S.open = null; render(); if (!keep) scrollTo(0, 0) });
+addEventListener('hashchange', () => { snapDraft(); const base = h => h.replace(/\/\w+$/, ''), keep = base(lastH) == base(location.hash) || S.keepEdit; S.keepEdit = false; lastH = location.hash; if (!keep) { dropNew(); S.edit = null } S.open = null; render(); if (!keep) scrollTo(0, 0) });
 function dropNew() { for (const p of P) for (const k of ['trats', 'meds', 'cons', 'sist']) { const i = p[k].findIndex(o => o._new); if (i >= 0) p[k].splice(i, 1) } }
 
 /* ---------- guardar ---------- */
@@ -96,6 +160,13 @@ function findRec(p, k, id) {
   return db.arrOf(p, k).find(o => o.id == id)
 }
 function alertIn(t) { const e = $('.edit') || $('.edit-host'); if (!e) { say(t); return } let b = $('.err', e); if (!b) { b = document.createElement('div'); b.className = 'err'; e.prepend(b) } b.textContent = t; b.scrollIntoView({ block: 'nearest' }) }
+function warnIn(w, k, id, wk) {
+  const e = $('.edit') || $('.edit-host'); if (!e) { say(w.join(' ')); return }
+  for (const x of $$('.err, .chk-w', e)) x.parentNode.removeChild(x);
+  const b = document.createElement('div'); b.className = 'warn chk-w'; b.setAttribute('role', 'alert');
+  b.innerHTML = `<b>Revisá antes de guardar:</b><ul style="margin:6px 0 8px;padding-left:20px">${w.map(x => `<li>${esc(x)}</li>`).join('')}</ul><div class="row"><button class="btn sm" data-act="saveok" data-k="${esc(k)}" data-id="${esc(id)}" data-w="${esc(wk)}">Está bien, guardar igual</button><span class="mut sm-t">o corregí y tocá Guardar.</span></div>`;
+  e.prepend(b); b.scrollIntoView({ block: 'nearest' })
+}
 function readForm(k) {
   if (k == 'cons') { const n = { ...readF(SP.cons1, 'cons'), ...readF(SP.cons2, 'cons') }; SP.eyes.forEach(([e]) => n[e] = { od: $('#cons-' + e + '-od').value.trim(), oi: $('#cons-' + e + '-oi').value.trim() }); return n }
   if (k == 'hal') return { hal: readF(SP.hal, 'hal') };
@@ -105,9 +176,12 @@ function readForm(k) {
   return readF(SP[k], k)
 }
 async function save(p, k, id, btn, forceN) {
-  const o = findRec(p, k, id); if (!o) return; const n = forceN || readForm(k);
-  if (k == 'cons' && !n.fecha) { alertIn('Falta la fecha de la consulta.'); return }
-  if (k == 'pac' && (!n.hc || !n.ape || !n.nom)) { alertIn('HC, apellido y nombres son obligatorios.'); return }
+  const o = findRec(p, k, id); if (!o) return; const n = forceN || readForm(k), dk = editKey(p)?.key;
+  const fa = faltan(k, n, !!o._new); if (fa) { alertIn(fa); return }
+  // valores improbables: se avisa una vez; "Guardar igual" guarda sin volver a preguntar lo mismo
+  const w = avisos(k, n, p), wk = k + ':' + id + ':' + w.join('|');
+  if (w.length && S.warnOk != wk) { warnIn(w, k, id, wk); return }
+  S.warnOk = null;
   if (btn) btn.disabled = true;
   try {
     if (o._new) {
@@ -123,7 +197,7 @@ async function save(p, k, id, btn, forceN) {
       await db.updateRaw(k, o, patch)
     }
   } catch (e) { if (btn) btn.disabled = false; if (e.conflict) return conflict(p, k, o, n, e.current); alertIn(e.message); return }
-  S.edit = null; delete S.aud[p.id];
+  if (dk) { const d = drafts(); delete d[dk]; putDrafts(d) } S.dirty = false; S.edit = null; delete S.aud[p.id];
   render(); say('Guardado.')
 }
 /* Otro médico guardó el mismo registro: mostrar las dos versiones y dejar elegir. */
@@ -144,9 +218,9 @@ async function cfResolve(mine) {
   const { p, k, o, n, current, kk } = S.cf; dlg.close();
   const was = db.toDb(k, k == 'hal' ? { hal: o.hal } : o, false), my = db.toDb(k, n, false);
   const revs = o.revs, f = db.fromDb(kk, current); for (const x in o) if (!(x in f) && !Array.isArray(o[x])) delete o[x]; Object.assign(o, f); if (kk == 'cons') o.revs = revs || [];
-  if (!mine) { S.edit = null; render(); say('Quedó la versión guardada.'); return }
+  if (!mine) { dropDraft(p); S.edit = null; render(); say('Quedó la versión guardada.'); return }
   const patch = {}; for (const c in my) if (JSON.stringify(my[c] ?? null) != JSON.stringify(was[c] ?? null)) patch[c] = my[c];
-  try { if (Object.keys(patch).length) await db.updateRaw(k, o, patch); S.edit = null; render(); say('Cambios guardados.') }
+  try { if (Object.keys(patch).length) await db.updateRaw(k, o, patch); dropDraft(p); S.edit = null; render(); say('Cambios guardados.') }
   catch (e) { if (e.conflict) return conflict(p, k, o, n, e.current); render(); say(e.message) }
 }
 function cancel(p) { S.evp = null; if (p && S.edit) { const [k, id] = S.edit.split(':'), arr = { trat: p.trats, med: p.meds, cons: p.cons, sist: p.sist }[k]; if (arr) { const i = arr.findIndex(o => o.id == id && o._new); if (i >= 0) arr.splice(i, 1) } } S.edit = null; render() }
@@ -202,15 +276,18 @@ function askAnular(k, id) { S.an = { k, id }; dlg.innerHTML = `<div class="dlg">
 
 /* ---------- eventos ---------- */
 const act = {
-  edit(b, p) { if (S.edit) cancel(p); S.edit = b.dataset.e; render() },
-  cancel(b, p) { cancel(p) },
+  edit(b, p) { if (S.edit) { snapDraft(); cancel(p) } S.edit = b.dataset.e; S.dirty = false; render() },
+  cancel(b, p) { dropDraft(p); cancel(p) },
+  draftgo(b) { draftGo(b.dataset.key) },
+  draftdrop(b) { const d = drafts(); delete d[b.dataset.key]; putDrafts(d); render(); say('Borrador descartado.') },
   save(b, p) { save(p, b.dataset.k, b.dataset.id, b) },
+  saveok(b, p) { S.warnOk = b.dataset.w; save(p, b.dataset.k, b.dataset.id, b) },
   new(b, p, c) {
-    if (S.edit) cancel(p); const k = b.dataset.k, o = { id: tmpId(), _new: 1 }, ojo = lesion(p).ojo || 'OD';
+    if (S.edit) { snapDraft(); cancel(p) } S.dirty = false; const k = b.dataset.k, o = { id: tmpId(), _new: 1 }, ojo = lesion(p).ojo || 'OD';
     if (k == 'cons') { Object.assign(o, { fecha: today(), medico: S.me.nombre, ojo, trat: '', complic: '', obs: '', conducta: '', prox: '', revs: [], anulado: null, hist: false }); SP.eyes.forEach(([e]) => o[e] = { od: '', oi: '' }); p.cons.push(o); S.filt = 'todo'; S.edit = 'cons:' + o.id; if (c.tab != 'evoluciones') { location.hash = href(p, 'evoluciones'); return } }
-    if (k == 'med') { Object.assign(o, { fecha: today(), fuente: 'Carga manual', alt: '', bmay: '', bmen: '', dno: '', texto: '', valid: null, desc: false }); p.meds.push(o); S.edit = 'med:' + o.id }
-    if (k == 'trat') { Object.assign(o, { fecha: today(), tipo: 'Placa I125', ojo, proc: '' }); p.trats.push(o); S.edit = 'trat:' + o.id }
-    if (k == 'sist') { Object.assign(o, { fecha: today(), estudio: 'Ecografía hepática', resultado: 'Sin dato', detalle: '', prox: '' }); p.sist.push(o); S.edit = 'sist:' + o.id }
+    if (k == 'med') { Object.assign(o, { fecha: '', fuente: 'Carga manual', alt: '', bmay: '', bmen: '', dno: '', texto: '', valid: null, desc: false }); p.meds.push(o); S.edit = 'med:' + o.id }
+    if (k == 'trat') { Object.assign(o, { fecha: '', tipo: '', ojo: '', proc: '' }); p.trats.push(o); S.edit = 'trat:' + o.id }
+    if (k == 'sist') { Object.assign(o, { fecha: '', estudio: '', resultado: 'Sin dato', detalle: '', prox: '' }); p.sist.push(o); S.edit = 'sist:' + o.id }
     render()
   },
   rev(b) { S.open = S.open == 'rev:' + b.dataset.id ? null : 'rev:' + b.dataset.id; render() },
@@ -244,6 +321,7 @@ const act = {
   async desc(b) { const q = P_(b.dataset.p), m = q.meds.find(x => x.id == b.dataset.id); b.disabled = true; try { await db.updateRaw('med', m, { descartada: true }); render() } catch (e) { say(e.conflict ? 'Otro médico ya revisó esta medición. Actualizá los datos.' : e.message); b.disabled = false } },
   async dup(b) { const d = S.dupes.find(x => x.id == b.dataset.id); try { await db.resolveDup(d, b.dataset.v); render() } catch (e) { say(e.message) } },
   nwn() { nwRead(); if (nwValid()) S.nw.step++; render(); scrollTo(0, 0) },
+  nwforce() { S.nw.ack = S.nw.pend; act.nwn() },
   nwb() { nwRead(); S.nw.step--; S.nw.err = ''; render() },
   nwx() { S.nw = null; location.hash = 'inicio' },
   async nwok(b) {
@@ -251,7 +329,7 @@ const act = {
     try {
       const p = await nwSave(); let msg = 'Paciente guardado.';
       if (n.files.length) { if (S.dropbox?.conectado) { const ctx = { pid: p.id, files: n.files, link: true }; const ok = await uploadAll(p, ctx, b); msg += ` ${ctx.msg}`; if (ctx.files.length) S.upctx = ctx } else msg += ' Las imágenes no se subieron porque Dropbox no está conectado.' }
-      S.nw = null; location.hash = href(p, n.files.length ? 'imagenes' : 'datos'); say(msg)
+      S.nw = null; location.hash = href(p, n.files.length ? 'imagenes' : 'evoluciones'); say(msg)
     } catch (e) { n.err = e.message; render() }
   },
   tlgo() { tlRun(render) },
@@ -264,7 +342,7 @@ const act = {
   stmore() { S.stMore = (S.stMore || 20) + 20; render() }, revmore() { S.revMore = (S.revMore || 20) + 20; render() }, almore() { S.alMore = (S.alMore || 8) + 20; render() }, audmore() { S.audMore = (S.audMore || 30) + 50; render() },
   pg(b) { S.page = (S.page || 0) + +b.dataset.d; render(); scrollTo(0, 0) },
   cfmine() { cfResolve(true) }, cfdrop() { cfResolve(false) },
-  logout() { db.signOut() }, reload() { start() }, refresh() { refresh() }, pw() { pwDialog() },
+  logout() { snapDraft(); const nd = Object.keys(drafts()).length; if (nd && !confirm(`Tenés ${nd == 1 ? 'un borrador' : nd + ' borradores'} sin guardar. Si salís se pierden. ¿Salir igual?`)) return; putDrafts({}); db.signOut() }, reload() { start() }, refresh() { refresh() }, pw() { pwDialog() },
   perdido(b) {
     const p = P_(b.dataset.p); if (!p) return; S.fin = { pid: p.id };
     const ops = [['no', 'No vuelve: se atiende en otro lado'], ['fall', 'Falleció'], ['met', 'Metástasis: sigue con oncología'], ['otro', 'Otro motivo']];
@@ -336,6 +414,7 @@ document.addEventListener('keydown', e => {
   const tr = e.target.closest && e.target.closest('tr[data-go]'); if (tr && e.key == 'Enter') location.hash = tr.dataset.go;
   if (dlg.open && S.lb && $('.lb', dlg) && !/INPUT|SELECT/.test(e.target.tagName) && (e.key == 'ArrowLeft' || e.key == 'ArrowRight')) { const btn = $$('[data-act=lbn]', dlg)[e.key == 'ArrowLeft' ? 0 : 1]; if (btn && !btn.disabled) btn.click() }
 });
+document.addEventListener('toggle', e => { if (e.target.id == 'audd') S.audOpen = e.target.open }, true);
 document.addEventListener('input', e => {
   if (e.target.id == 'stq') { S.st.q = e.target.value; const pos = e.target.selectionStart; render(); const q = $('#stq'); q.focus(); q.setSelectionRange(pos, pos) }
   if (e.target.id == 'q') { S.q = e.target.value; S.page = 0; const pos = e.target.selectionStart; render(); const q = $('#q'); q.focus(); q.setSelectionRange(pos, pos) }

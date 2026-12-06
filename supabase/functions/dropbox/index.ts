@@ -115,6 +115,18 @@ Deno.serve(async (req) => {
       await admin().from("dropbox_conexion").update({ cuenta: acc.email }).eq("id", 1);
       return json({ conectado: true, cuenta: acc.email });
     }
+    // Último backup nocturno guardado en Dropbox (para mostrarlo en la app y avisar si no corrió).
+    if (a.accion === "ultimo_backup") {
+      const dir = Deno.env.get("BACKUP_DROPBOX_FOLDER") ?? "/AI/Backups registro tumores";
+      let j: any;
+      try { j = await rpc("files/list_folder", { path: dir }); } catch (e) { return json({ ultimo: null, cantidad: 0, error: (e as Error).message }); }
+      const todos: any[] = [...j.entries];
+      while (j.has_more) { j = await rpc("files/list_folder/continue", { cursor: j.cursor }); todos.push(...j.entries); }
+      const copias = todos.filter((e) => e[".tag"] === "file" && /^registro-tumores-\d{4}-\d{2}-\d{2}\.dump\.gpg$/.test(e.name))
+        .sort((x, y) => String(y.server_modified).localeCompare(String(x.server_modified)));
+      const u = copias[0];
+      return json({ ultimo: u ? { nombre: u.name, fecha: u.server_modified, tamano: u.size } : null, cantidad: copias.length });
+    }
     if (a.accion === "estado") {
       try { const acc = await rpc("users/get_current_account", null); return json({ conectado: true, cuenta: acc.email }); }
       catch (e) { return json({ conectado: false, error: (e as Error).message }); }

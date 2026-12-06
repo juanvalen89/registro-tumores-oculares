@@ -2,17 +2,18 @@
 import { $, esc, pad, today, age, norm, P, S, SP, NV, full, href } from './state.js';
 import { form, readF, uploader } from './views.js';
 import { toDb, altaPaciente, loadPatient } from './db.js';
+import { avisos } from './validar.js';
 
 const NWS = ['Datos personales', 'Diagnóstico y medición inicial', 'Tratamiento', 'Imágenes'];
 export function vNew() {
-  const n = S.nw || (S.nw = { step: 0, pac: { sexo: 'Sin dato', iris: 'Sin dato', estado: 'Confirmada' }, les: { ojo: 'OD', dx: 'Melanoma', loc: 'Coroides', medico: S.me.nombre, fdx: today() }, med: { fecha: today(), fuente: 'Carga manual' }, trat: { tipo: 'Placa I125', ojo: 'OD', fecha: today() }, conTrat: false, files: [], link: false, err: '' });
+  const n = S.nw || (S.nw = { step: 0, pac: { sexo: 'Sin dato', iris: 'Sin dato', estado: 'Confirmada' }, les: { medico: S.me.nombre }, med: { fuente: 'Carga manual' }, trat: {}, conTrat: false, files: [], link: false, err: '' });
   const tp = { hc: n.pac.hc || '000000', ape: (n.pac.ape || 'APELLIDO').toUpperCase(), nom: n.pac.nom || 'Nombre' };
   const body = [() => `<div class="edit" style="margin-bottom:18px"><h3>Pegar desde Treelan</h3><p class="note" style="margin:4px 0 10px">Copiá el encabezado de la ficha de Treelan (desde "HC:" hasta "Notas:") y pegalo acá: la app completa sola HC, apellido, nombres, DNI, fecha de nacimiento, mail y cobertura.</p><div class="fld"><label for="tl">Texto copiado de Treelan</label><textarea id="tl" rows="6" placeholder="HC: 000000 - APELLIDO, Nombre…">${esc(n.tl || '')}</textarea></div><div class="row" style="margin-top:10px"><button class="btn pri" data-act="tlgo">Completar datos</button></div><div id="tlres">${n.tlres || ''}</div></div>${form(SP.pac.filter(f => !f[4]?.ro), n.pac, 'np')}<div id="dupbox">${dupCheck(n.pac)}</div>`,
   () => `<h3>Lesión</h3>${form(SP.les.filter(f => !f[4]?.ro), n.les, 'nl')}<h3 style="margin-top:18px">Medición inicial</h3>${form(SP.med.filter(f => !f[4]?.ro), n.med, 'nm')}<h3 style="margin-top:18px">Factores de riesgo ${NV}</h3>${form(SP.fr, n.les, 'nl')}<h3 style="margin-top:18px">Hallazgos ecográficos</h3>${form(SP.hal, n.hal || {}, 'nh')}`,
   () => `<div class="fld chk"><label><input type="checkbox" id="ntc" ${n.conTrat ? 'checked' : ''}>Registrar ahora un tratamiento (podés hacerlo después desde la ficha)</label></div>${n.conTrat ? `${form(SP.trat.filter(f => !f[4]?.ro), n.trat, 'nt')}<h3 style="margin-top:18px">Dosimetría de placa</h3>${form(SP.placa, n.trat, 'nt')}` : ''}`,
   () => (S.dropbox?.conectado ? '' : `<div class="warn">Dropbox no está conectado: podés guardar el paciente y subir las imágenes después.</div>`) + uploader(n, tp, '')][n.step]();
   return `<p class="sm-t"><a href="#inicio">← Pacientes</a></p><h1>Nuevo paciente</h1><div class="steps">${NWS.map((s, i) => `<span class="${i == n.step ? 'on' : i < n.step ? 'ok' : ''}">${i + 1}. ${s}</span>`).join('')}</div>
-  <div class="card edit-host">${n.err ? `<div class="err">${esc(n.err)}</div>` : ''}${body}<div class="row" style="margin-top:18px">${n.step ? '<button class="btn" data-act="nwb">Atrás</button>' : ''}<span class="sp"></span><button class="btn" data-act="nwx">Descartar alta</button>${n.step < 3 ? '<button class="btn pri" data-act="nwn">Siguiente</button>' : '<button class="btn pri" data-act="nwok">Guardar paciente</button>'}</div></div>`
+  <div class="card edit-host">${n.err ? `<div class="err">${esc(n.err)}</div>` : ''}${n.warn?.length ? `<div class="warn" role="alert"><b>Revisá antes de seguir:</b><ul style="margin:6px 0 8px;padding-left:20px">${n.warn.map(x => `<li>${esc(x)}</li>`).join('')}</ul><button class="btn sm" data-act="nwforce">Está bien, seguir igual</button></div>` : ''}${body}<div class="row" style="margin-top:18px">${n.step ? '<button class="btn" data-act="nwb">Atrás</button>' : ''}<span class="sp"></span><button class="btn" data-act="nwx">Descartar alta</button>${n.step < 3 ? '<button class="btn pri" data-act="nwn">Siguiente</button>' : '<button class="btn pri" data-act="nwok">Guardar paciente</button>'}</div></div>`
 }
 export function parseTreelan(t) {
   const g = re => { const m = t.match(re); return m ? m.slice(1).map(x => (x || '').trim()) : null }, o = {}, ok = [], skip = [], warn = [];
@@ -46,13 +47,22 @@ export function nwRead() {
   if (n.step == 2 && n.conTrat) Object.assign(n.trat, readF(SP.trat, 'nt'), readF(SP.placa, 'nt'))
 }
 export function nwValid() {
-  const n = S.nw; n.err = '';
+  const n = S.nw; n.err = ''; n.warn = [];
   try {
     if (n.step == 0) { if (!n.pac.hc || !n.pac.ape || !n.pac.nom) n.err = 'Completá HC, apellido y nombres.'; else if (/class="err"/.test(dupCheck(n.pac))) n.err = 'Hay un duplicado: revisá la HC o el DNI antes de seguir.' }
-    if (n.step == 1) toDb('med', n.med, true);
-    if (n.step == 2 && n.conTrat) toDb('trat', n.trat, true)
+    if (n.step == 1) {
+      const f = [['ojo', 'ojo afectado'], ['dx', 'diagnóstico'], ['loc', 'localización'], ['fdx', 'fecha de diagnóstico']].filter(([k]) => !n.les[k]).map(x => x[1]);
+      if (f.length) n.err = 'Completá: ' + f.join(', ') + '. No se cargan valores por defecto.';
+      else { toDb('med', n.med, true); if ((n.med.alt || n.med.bmay || n.med.bmen || n.med.dno) && !n.med.fecha) n.err = 'Falta la fecha de la medición inicial.' }
+    }
+    if (n.step == 2 && n.conTrat) { const f = [['fecha', 'fecha'], ['tipo', 'tipo'], ['ojo', 'ojo']].filter(([k]) => !n.trat[k]).map(x => x[1]); if (f.length) n.err = 'Completá el tratamiento: ' + f.join(', ') + '.'; else toDb('trat', n.trat, true) }
   } catch (e) { n.err = e.message }
-  return !n.err
+  if (n.err) return false;
+  // valores improbables: se muestran una vez; "seguir igual" los acepta
+  const w = n.step == 0 ? avisos('pac', n.pac) : n.step == 1 ? [...avisos('les', n.les, n.pac), ...((n.med.alt || n.med.bmay || n.med.bmen || n.med.dno) ? avisos('med', n.med) : [])] : n.step == 2 && n.conTrat ? avisos('trat', n.trat) : [];
+  const key = n.step + ':' + w.join('|');
+  if (w.length && n.ack != key) { n.warn = w; n.pend = key; return false }
+  return true
 }
 export function tlRun(render) {
   const n = S.nw, t = $('#tl').value; nwRead(); n.tl = t; const r = parseTreelan(t);

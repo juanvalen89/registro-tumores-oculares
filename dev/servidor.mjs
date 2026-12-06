@@ -30,8 +30,9 @@ function where(q, params) {
   const w = [];
   for (const [k, v] of q) {
     if (['select', 'order', 'offset', 'limit', 'columns'].includes(k)) continue;
-    const m = v.match(/^(eq|in)\.(.*)$/s); if (!m) throw Object.assign(new Error('filtro no soportado: ' + v), { status: 400 });
+    const m = v.match(/^(eq|in|gt)\.(.*)$/s); if (!m) throw Object.assign(new Error('filtro no soportado: ' + v), { status: 400 });
     if (m[1] == 'eq') { params.push(m[2]); w.push(`${ident(k)}::text = $${params.length}`) }
+    else if (m[1] == 'gt') { params.push(m[2]); w.push(`${ident(k)} > $${params.length}`) }
     else { params.push(m[2].replace(/^\(|\)$/g, '').split(',').map(s => s.replace(/^"|"$/g, ''))); w.push(`${ident(k)}::text = any($${params.length})`) }
   }
   return w.length ? ' where ' + w.join(' and ') : ''
@@ -80,6 +81,7 @@ async function dropbox(req, raw, c) {
   const a = req.headers['x-args'] ? JSON.parse(decodeURIComponent(req.headers['x-args'])) : JSON.parse(raw.toString() || '{}'), I = idx();
   const meta = id => ({ id, name: path.basename(I[id].path), path: I[id].path, content_hash: I[id].hash, size: I[id].size, client_modified: I[id].mod });
   if (a.accion == 'estado') return { conectado: true, cuenta: 'Dropbox de prueba (local)' };
+  if (a.accion == 'ultimo_backup') { const h = +(process.env.BACKUP_HORAS || 5); return { ultimo: { nombre: 'registro-tumores-prueba.dump.gpg', fecha: new Date(Date.now() - h * 3600e3).toISOString(), tamano: 1 }, cantidad: 1 } }
   if (a.accion == 'subir') {
     let p = a.path; const taken = () => Object.values(I).some(x => x.path.toLowerCase() == p.toLowerCase()); let n = 1; const ext = path.extname(a.path), base = a.path.slice(0, a.path.length - ext.length);
     while (taken()) p = `${base} (${n++})${ext}`;
