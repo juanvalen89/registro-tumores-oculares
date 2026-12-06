@@ -18,7 +18,7 @@ const KEEPNUM = new Set(['version', 'tamano']);
 function nice(e) {
   const m = e?.message || String(e);
   if (e?.code == '23505') return new Error(/hc/.test(m) ? 'Ya existe un paciente con esa HC.' : /huella|archivo/.test(m) ? 'Ese archivo ya está vinculado.' : 'Ya existe un registro igual.');
-  const k = m.match(/^(REGISTRO_ANULADO|CONFLICTO_VERSION|SOLO_ADMIN|FALTA_MOTIVO): (.*)/); if (k) return new Error(k[2][0].toUpperCase() + k[2].slice(1) + '.');
+  const k = m.match(/^(REGISTRO_ANULADO|CONFLICTO_VERSION|SOLO_ADMIN|FALTA_MOTIVO|ORIGINAL_PROTEGIDO): (.*)/); if (k) return new Error(k[2][0].toUpperCase() + k[2].slice(1) + '.');
   if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return new Error('No hay conexión con el servidor. Revisá internet y volvé a intentar: no se guardó nada.');
   if (/JWT|expired|not authenticated/i.test(m)) return new Error('La sesión venció. Volvé a iniciar sesión.');
   return new Error(m)
@@ -53,16 +53,27 @@ export function toDb(kind, n, isNew) {
 }
 const fromRev = r => ({ snap: fromDb('cons', r.snap), por: userName(r.reemplazada_por), cuando: fmtTs(r.reemplazada_en) });
 
-/* ---------- lectura ---------- */
+/* ---------- lectura ----------
+   La fila completa de Access (access_original) no se muestra en ninguna pantalla: no se descarga.
+   Si la base tuviera otras columnas (cambio hecho a mano), se vuelve a pedir todo con '*'. */
+const META = 'version,creado_por,creado_en,modificado_por,modificado_en,anulado_por,anulado_en,anulado_motivo,lote_id';
+const COLS = {
+  tratamientos: 'id,paciente_id,fecha,tipo,proc,ojo,ojo_orig,deriv,edad,av_ini,av_max,ttt,paaf,paaf_tipo,ind_enucl,result,complic,observ,id_access,isotopo,diam,modelo,d_apex,d_esc,horas,f_retiro,fisico,tumoral,' + META,
+  ecografias: 'id,paciente_id,fecha,ojo,ojo_orig,dr,cod_orig,primera,obs,informe,id_access,hal_reflect,hal_excav,hal_dr,hal_extra,hal_forma,' + META
+};
+let colsOk = true;
 async function all(table, mod) {
   const out = [];
   for (let i = 0; ; i += 1000) {
-    let q = sb.from(table).select('*'); if (mod) q = mod(q);
+    let q = sb.from(table).select(colsOk && COLS[table] || '*'); if (mod) q = mod(q);
     const { data, error } = await q.order(table == 'config' ? 'clave' : 'id').range(i, i + 999);
+    if (error && colsOk && COLS[table] && (error.code == '42703' || /column/i.test(error.message))) { colsOk = false; return all(table, mod) }
     if (error) throw nice(error); out.push(...data); if (data.length < 1000) break
   }
   return out
 }
+// Marca de tiempo del último cambio visto (hora del servidor): la próxima actualización trae solo lo posterior.
+function marcar(rows) { for (const r of rows) for (const t of [r.creado_en, r.modificado_en]) { const v = t ? Date.parse(t) : 0; if (v > (S.marca || 0)) S.marca = v } }
 function build(pr, kids) {
   const p = fromDb('pac', pr);
   for (const [k, a] of Object.entries(ARR)) p[a] = (kids[k] || []).map(r => fromDb(k, r));
@@ -79,17 +90,30 @@ export async function loadAll() {
   const { data: { user } } = await sb.auth.getUser();
   S.me = perf.find(u => u.id == user?.id && u.activo) || null;
   if (!S.me) return false;
-  const [pacs, revs, dups, acc, ...kids] = await Promise.all([all('pacientes'), all('consulta_revisiones'), all('revision_padron'),
+  // las versiones anteriores de las consultas se traen al abrir cada ficha, no al entrar
+  const [pacs, dups, acc, ...kids] = await Promise.all([all('pacientes'), all('revision_padron'),
   sb.from('accesos').select('paciente_id,cuando').eq('usuario_id', S.me.id).order('cuando', { ascending: false }).limit(60).then(r => r.data || []),
   ...Object.values(KT).map(t => all(t))]);
   const by = {}; Object.keys(KT).forEach((k, i) => { by[k] = new Map(); for (const r of kids[i]) { if (!by[k].has(r.paciente_id)) by[k].set(r.paciente_id, []); by[k].get(r.paciente_id).push(r) } });
-  const revBy = new Map(); for (const r of revs) { const pid = r.snap?.paciente_id; if (!revBy.has(pid)) revBy.set(pid, []); revBy.get(pid).push(r) }
-  P.length = 0;
-  for (const pr of pacs) { if (pr.anulado_en) continue; const k = { rev: revBy.get(pr.id) }; for (const x in KT) k[x] = by[x].get(pr.id); P.push(build(pr, k)) }
+  const prev = new Map(P.map(p => [p.id, p]));
+  P.length = 0; S.marca = 0; marcar(pacs); kids.forEach(marcar);
+  for (const pr of pacs) { if (pr.anulado_en) continue; const k = {}; for (const x in KT) k[x] = by[x].get(pr.id); const p = build(pr, k); const o = prev.get(p.id); if (o) for (const c of p.cons) c.revs = o.cons.find(x => x.id == c.id)?.revs || []; P.push(p) }
   S.dupes = dups.map(d => fromDb('dup', d));
   S.recent = [...new Set(acc.map(a => a.paciente_id))].filter(id => P.some(p => p.id == id));
   S.cargado = true; S.cargadoEn = Date.now();
   return true
+}
+/* Actualización: trae solo los pacientes con algo nuevo o modificado desde la última carga.
+   Si cambió mucho (por ejemplo una importación), recarga todo. Devuelve cuántos pacientes cambiaron. */
+export async function loadChanges() {
+  if (!S.marca) { await loadAll(); return -1 }
+  const since = new Date(S.marca - 120e3).toISOString(), tabs = ['pacientes', ...Object.values(KT)], pids = new Set(), rows = [];
+  const res = await Promise.all(tabs.flatMap(t => ['creado_en', 'modificado_en'].map(c => sb.from(t).select((t == 'pacientes' ? 'id' : 'paciente_id') + ',creado_en,modificado_en').gt(c, since).limit(500).then(r => ({ t, r })))));
+  for (const { t, r } of res) { if (r.error) throw nice(r.error); if (r.data.length >= 500) { await loadAll(); return -1 } for (const x of r.data) { pids.add(t == 'pacientes' ? x.id : x.paciente_id); rows.push(x) } }
+  if (pids.size > 40) { await loadAll(); return -1 }
+  for (const id of pids) await loadPatient(id);
+  marcar(rows); S.dupes = (await all('revision_padron')).map(d => fromDb('dup', d)); S.cargadoEn = Date.now();
+  return pids.size
 }
 export async function loadPatient(id) {
   const [pr, ...kids] = await Promise.all([sb.from('pacientes').select('*').eq('id', id).then(r => r.data?.[0]), ...Object.values(KT).map(t => all(t, q => q.eq('paciente_id', id)))]);
@@ -98,6 +122,8 @@ export async function loadPatient(id) {
   const ids = k.cons.map(c => c.id);
   k.rev = ids.length ? (await sb.from('consulta_revisiones').select('*').in('consulta_id', ids)).data || [] : [];
   const p = build(pr, k), i = P.findIndex(x => x.id == id);
+  // un registro nuevo que se está escribiendo (todavía sin guardar) no se pierde al recargar la ficha
+  if (i >= 0) for (const arr of ['trats', 'meds', 'cons', 'sist']) for (const x of P[i][arr] || []) if (x._new) p[arr].push(x);
   if (pr.anulado_en) { if (i >= 0) P.splice(i, 1); return null }
   if (i >= 0) P[i] = p; else P.push(p);
   return p
@@ -152,6 +178,12 @@ export async function dbx(accion, args = {}, file) {
   const { data, error } = await sb.functions.invoke('dropbox', opt);
   if (error) { let m = error.message; try { const j = await error.context.json(); m = j.error || m } catch (e) { } throw new Error(m) }
   return data
+}
+/* Último backup nocturno (solo lo consulta el administrador). */
+export async function backupEstado() {
+  try { const r = await dbx('ultimo_backup'); S.backup = { ...r, horas: r.ultimo ? (Date.now() - Date.parse(r.ultimo.fecha)) / 3600e3 : null } }
+  catch (e) { S.backup = { error: /desconocida/i.test(e.message) ? 'falta actualizar la función de Dropbox' : e.message } }
+  return S.backup
 }
 export async function dropboxEstado() {
   try { S.dropbox = await dbx('estado') } catch (e) { S.dropbox = { conectado: false, error: /non-2xx|404|Failed to send/i.test(e.message) ? 'La conexión con Dropbox todavía no está instalada.' : e.message } }

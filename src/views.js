@@ -8,7 +8,10 @@ const val = (o, k) => o?.[k] ?? '';
 export function fld(f, v, idp) {
   const [k, l, t = 'text', o, fl = {}] = f, id = idp + '-' + k, ro = fl.ro ? ' readonly' : '', cl = 'fld' + (fl.full ? ' full' : '') + (t == 'chk' ? ' chk' : '');
   if (t == 'chk') return `<div class="${cl}"><label><input type="checkbox" id="${id}" ${v ? 'checked' : ''}>${esc(l)}</label></div>`;
-  let c; if (t == 'sel') { let op = typeof o == 'function' ? o() : o; if (v !== '' && v != null && !op.includes(v)) op = [v, ...op]; c = `<select id="${id}">${op.map(x => `<option ${x == v ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>` }
+  let c; if (t == 'sel') { let op = typeof o == 'function' ? o() : o; if (v !== '' && v != null && !op.includes(v)) op = [v, ...op];
+    // sin valor guardado: "Elegí…" en blanco, nunca la primera opción (no se inventan datos)
+    const ph = (v === '' || v == null) && !op.includes('') ? '<option value="" selected>Elegí…</option>' : '';
+    c = `<select id="${id}">${ph}${op.map(x => `<option value="${esc(x)}" ${x == v ? 'selected' : ''}>${esc(x) || 'Sin dato'}</option>`).join('')}</select>` }
   else if (t == 'area') c = `<textarea id="${id}"${ro}>${esc(v)}</textarea>`;
   else c = `<input id="${id}" type="${t == 'num' ? 'text' : t}" ${t == 'num' ? 'inputmode="decimal"' : ''} value="${esc(t == 'num' ? String(v ?? '').replace('.', ',') : v)}"${ro}>`;
   return `<div class="${cl}"><label for="${id}">${esc(l)}${fl.req ? ' *' : ''}${fl.ro ? ' · solo lectura' : ''}</label>${c}</div>`
@@ -73,15 +76,16 @@ export function vHome() {
   <div class="search"><input id="q" type="search" placeholder="Buscar por apellido y nombre, HC, DNI o diagnóstico" value="${esc(S.q)}" aria-label="Buscar pacientes" autocomplete="off"></div>
   <div class="home"><div><div class="card"><div class="sech"><h2>${rows.length} de ${P.length} pacientes</h2><span class="mut sm-t">Clic en un encabezado para ordenar</span></div>
   <div class="scroll"><table class="t stack"><thead><tr>${th('hc', 'HC')}${th('nom', 'Paciente')}${th('dni', 'DNI')}${th('dx', 'Diagnóstico')}${th('ojo', 'Ojo')}${th('ult', 'Último registro')}${th('med', 'Médico tratante')}</tr></thead><tbody>
-  ${pgRows.map(p => { const l = lesion(p); return `<tr class="lnk" data-go="${href(p, 'datos').slice(1)}" tabindex="0"><td class="nw" data-l="HC">${esc(p.hc)}${p.estado == 'Pendiente' ? ' <span class="chip am">pendiente</span>' : ''}</td><td data-l="Paciente"><b>${esc(full(p))}</b></td><td class="nw" data-l="DNI">${esc(p.dni) || '<span class="mut">—</span>'}</td><td data-l="Diagnóstico">${dxTxt(l)}</td><td data-l="Ojo">${esc(l.ojo)}</td><td class="nw" data-l="Último registro">${fmt(lastDate(p))}</td><td data-l="Médico">${esc(l.medico)}</td></tr>` }).join('') || `<tr><td colspan="7"><div class="empty">${P.length ? `Sin resultados para "${esc(S.q)}". ¿Es un paciente nuevo?` : 'Todavía no hay pacientes cargados.'} <a href="#nuevo">Darlo de alta</a></div></td></tr>`}
+  ${pgRows.map(p => { const l = lesion(p); return `<tr class="lnk" data-go="${href(p, 'evoluciones').slice(1)}" tabindex="0"><td class="nw" data-l="HC">${esc(p.hc)}${p.estado == 'Pendiente' ? ' <span class="chip am">pendiente</span>' : ''}</td><td data-l="Paciente"><b>${esc(full(p))}</b></td><td class="nw" data-l="DNI">${esc(p.dni) || '<span class="mut">—</span>'}</td><td data-l="Diagnóstico">${dxTxt(l)}</td><td data-l="Ojo">${esc(l.ojo)}</td><td class="nw" data-l="Último registro">${fmt(lastDate(p))}</td><td data-l="Médico">${esc(l.medico)}</td></tr>` }).join('') || `<tr><td colspan="7"><div class="empty">${P.length ? `Sin resultados para "${esc(S.q)}". ¿Es un paciente nuevo?` : 'Todavía no hay pacientes cargados.'} <a href="#nuevo">Darlo de alta</a></div></td></tr>`}
   </tbody></table></div>${pager}</div></div>
-  <aside class="side">${alCard}${odCard}<div class="card"><h2>Últimos consultados</h2>${S.recent.map(P_).filter(Boolean).slice(0, 5).map(p => `<a class="li" href="${href(p, 'datos')}"><span class="d">${esc(p.hc)}</span><span><b>${esc(full(p))}</b><br><span class="mut sm-t">${esc(lesion(p).dx)} ${esc(lesion(p).ojo)}</span></span></a>`).join('') || '<p class="mut">Todavía ninguno.</p>'}</div>
+  <aside class="side">${alCard}${odCard}<div class="card"><h2>Últimos consultados</h2>${S.recent.map(P_).filter(Boolean).slice(0, 5).map(p => `<a class="li" href="${href(p, 'evoluciones')}"><span class="d">${esc(p.hc)}</span><span><b>${esc(full(p))}</b><br><span class="mut sm-t">${esc(lesion(p).dx)} ${esc(lesion(p).ojo)}</span></span></a>`).join('') || '<p class="mut">Todavía ninguno.</p>'}</div>
   <div class="card"><h2>Evoluciones recientes</h2>${recCons.map(({ p, c }) => `<a class="li" href="${href(p, 'evoluciones')}"><span class="d">${fmt(c.fecha)}</span><span><b>${esc(full(p))}</b><br><span class="mut sm-t">${esc(String(c.medico).split(' ')[0])} · ${esc(c.conducta || 'Consulta')}</span></span></a>`).join('') || '<p class="mut">Sin consultas cargadas.</p>'}</div>
   <div class="card"><h2>Próximos controles</h2>${proxU.map(({ p, c }) => `<a class="li" href="${href(p, 'evoluciones')}"><span class="d">${fmt(c.prox)}</span><span><b>${esc(full(p))}</b><br><span class="mut sm-t">${esc(c.conducta)}</span></span></a>`).join('') || '<p class="mut">Ninguno programado.</p>'}</div></aside></div>`
 }
 
 /* ---------- ficha ---------- */
-const TABS = [['datos', 'Datos generales'], ['diagnostico', 'Diagnóstico y mediciones iniciales'], ['evoluciones', 'Evoluciones'], ['imagenes', 'Imágenes'], ['graficos', 'Gráficos'], ['documentacion', 'Documentación']];
+// La ficha abre en Evoluciones (estado actual + línea de tiempo); los datos administrativos y el historial de cambios van al final.
+const TABS = [['evoluciones', 'Evoluciones'], ['diagnostico', 'Diagnóstico y mediciones'], ['imagenes', 'Imágenes'], ['graficos', 'Gráficos'], ['documentacion', 'Documentación'], ['datos', 'Datos del paciente']];
 export function vPat(p, tab) {
   const l = lesion(p), ft = firstTrat(p), ld = lastDate(p), evs = vivos(p.evs).filter(e => e.val == 'Sí'), m0 = vm(p)[0];
   const head = `<p class="sm-t noprint"><a href="#inicio">← Pacientes</a></p><div class="ph"><div><h1>${esc(full(p))}</h1>
@@ -89,7 +93,7 @@ export function vPat(p, tab) {
    <div class="chips">${l.dx ? `<span class="chip">${esc(lesTxt(l))}</span>` : ''}${vivos(p.trats).map(t => `<span class="chip gr">${esc(t.tipo)} ${fmt(t.fecha)}</span>`).join('')}${evs.map(e => `<span class="chip ${e.tipo == PERDIDO ? 'gr' : e.tipo == 'Retinopatía por radiación' ? 'am' : 'co'}">${esc(e.tipo)}${e.detalle ? ' · ' + esc(e.detalle) : ''}</span>`).join('')}${p.estado == 'Pendiente' ? '<span class="chip am">HC pendiente</span>' : ''}${comsOf(p, m0) ? `<span class="chip gr">COMS inicial: ${esc(comsOf(p, m0).toLowerCase())}</span>` : ''}${alerts(p).map(a => `<a class="chip ${a.c}" style="text-decoration:none" href="${href(p, a.tab)}">${esc(a.t)}</a>`).join('')}</div></div>
    <div class="row"><a class="btn" href="${href(p, 'resumen')}">Resumen</a><a class="btn" href="${href(p, 'imagenes')}">Subir imágenes</a><button class="btn pri" data-act="new" data-k="cons">+ Nueva consulta</button></div></div>
    <nav class="tabs">${TABS.map(([k, n]) => `<a class="tab ${k == tab ? 'on' : ''}" href="${href(p, k)}">${n}</a>`).join('')}</nav>`;
-  return head + ({ datos: tDatos, diagnostico: tDx, evoluciones: tEvo, imagenes: tImg, graficos: tGraf, documentacion: tDoc, resumen: tRes }[tab] || tDatos)(p)
+  return head + ({ datos: tDatos, diagnostico: tDx, evoluciones: tEvo, imagenes: tImg, graficos: tGraf, documentacion: tDoc, resumen: tRes }[tab] || tEvo)(p)
 }
 
 const TAB_L = { pacientes: 'Datos del paciente', lesiones: 'Lesión', tratamientos: 'Tratamiento', ecografias: 'Ecografía', mediciones: 'Medición', consultas: 'Consulta', eventos: 'Evento', estudios_sistemicos: 'Estudio sistémico', imagenes: 'Imagen', documentos: 'Documento' };
@@ -100,8 +104,8 @@ function tDatos(p) {
   const ed = S.edit == 'pac', lg = S.aud[p.id];
   return `<div class="sec"><div class="sech"><h2>Datos del paciente</h2><span class="chip gr">versión ${p.version}</span><span class="sp"></span>${ed ? '' : `<button class="btn sm" data-act="edit" data-e="pac">Editar</button>${isAdmin() ? `<button class="btn sm ghost" data-act="anular" data-k="pac" data-id="${p.id}">Anular paciente</button>` : ''}`}</div>
   ${ed ? `<div class="edit">${form(SP.pac, p, 'pac')}<p class="note">Si otro médico guarda esta ficha mientras la editás, la app te muestra las dos versiones antes de guardar.</p>${editBar('pac', p.id)}</div>` : dl(SP.pac, p)}</div>
-  <div class="sec"><h2>Historial de cambios</h2><p class="note">Lo guarda la base en cada alta, edición o anulación, con usuario y hora. No se puede modificar.</p>
-  ${!lg ? '<div class="empty">Cargando historial…</div>' : lg.length ? `<div class="scroll"><table class="t"><thead><tr><th>Cuándo</th><th>Quién</th><th>Qué</th></tr></thead><tbody>${lg.slice(0, S.audMore || 30).map(x => `<tr><td class="nw">${esc(x.cuandoF)}</td><td>${esc(x.usuario_nombre)}</td><td>${esc(TAB_L[x.tabla] || x.tabla)}: ${esc(x.accion)}${x.campos?.length ? ' de ' + esc([...new Set(x.campos.map(c => COL_L(c, x.tabla)))].join(', ')) : ''}</td></tr>`).join('')}</tbody></table></div>${lg.length > (S.audMore || 30) ? `<div class="row" style="margin-top:8px"><button class="btn sm" data-act="audmore">Ver más</button></div>` : ''}` : '<div class="empty">Sin cambios registrados.</div>'}</div>`
+  <details class="sec" id="audd" ${S.audOpen ? 'open' : ''}><summary style="cursor:pointer"><h2 style="display:inline">Historial de cambios</h2> <span class="mut sm-t">quién cambió qué y cuándo${lg ? ` · ${lg.length}${lg.length >= 300 ? '+' : ''} registros` : ''}</span></summary><p class="note">Lo guarda la base en cada alta, edición o anulación, con usuario y hora. No se puede modificar.</p>
+  ${!lg ? '<div class="empty">Cargando historial…</div>' : lg.length ? `<div class="scroll"><table class="t"><thead><tr><th>Cuándo</th><th>Quién</th><th>Qué</th></tr></thead><tbody>${lg.slice(0, S.audMore || 30).map(x => `<tr><td class="nw">${esc(x.cuandoF)}</td><td>${esc(x.usuario_nombre)}</td><td>${esc(TAB_L[x.tabla] || x.tabla)}: ${esc(x.accion)}${x.campos?.length ? ' de ' + esc([...new Set(x.campos.map(c => COL_L(c, x.tabla)))].join(', ')) : ''}</td></tr>`).join('')}</tbody></table></div>${lg.length > (S.audMore || 30) ? `<div class="row" style="margin-top:8px"><button class="btn sm" data-act="audmore">Ver más</button></div>` : ''}` : '<div class="empty">Sin cambios registrados.</div>'}</details>`
 }
 
 function tDx(p) {
@@ -129,6 +133,24 @@ function consForm(c) {
   <div class="scroll"><table class="eyes"><thead><tr><th></th><th>OD</th><th>OI</th></tr></thead><tbody>${SP.eyes.map(([k, l]) => `<tr><td><label for="cons-${k}-od">${l}</label></td>${['od', 'oi'].map(o => `<td class="fld">${k == 'av' || k == 'pio' ? `<input id="cons-${k}-${o}" value="${esc(c[k]?.[o])}" ${k == 'pio' ? 'inputmode="numeric"' : ''} aria-label="${l} ${o.toUpperCase()}">` : `<textarea id="cons-${k}-${o}" aria-label="${l} ${o.toUpperCase()}">${esc(c[k]?.[o])}</textarea>`}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
   <div style="margin-top:12px">${form(SP.cons2, c, 'cons')}</div><p class="note">AV tal cual se escribe hoy ("0,4-2", "cd", "mm", "bpl"); la base guarda además el decimal, las letras faltantes y el logMAR.</p>${editBar('cons', c.id)}</div>`
 }
+
+/* Estado actual del paciente, arriba de la evolución: lo que se mira antes de decidir. */
+function estado(p) {
+  const v = vm(p), u = v[v.length - 1], a = v[v.length - 2];
+  const cs = vivos(p.cons).filter(c => c.fecha).sort((x, y) => y.fecha.localeCompare(x.fecha));
+  const avc = cs.find(c => c.av?.od || c.av?.oi), cp = cs.find(c => c.prox), ld = lastDate(p);
+  const ss = vivos(p.sist).filter(x => x.fecha).sort((x, y) => y.fecha.localeCompare(x.fecha))[0];
+  const d = u && a ? +u.alt - +a.alt : null, venc = cp && cp.prox < today() && ld < cp.prox;
+  const it = (l, v, s, red) => `<div><span>${l}</span><b${red ? ' style="color:var(--co);font-weight:600"' : ''}>${v}</b>${s ? `<span>${s}</span>` : ''}</div>`;
+  const items = [
+    it('Última altura', u ? dec(u.alt) + ' mm' : '—', u ? `${fmt(u.fecha)}${d != null ? ` · ${d > 0 ? '+' : ''}${dec(d.toFixed(1))} mm vs. ${fmt(a.fecha)}` : ''}${comsOf(p, u) ? ' · COMS ' + esc(comsOf(p, u).toLowerCase()) : ''}` : 'sin mediciones validadas'),
+    it('Agudeza visual', avc ? `OD ${esc(avc.av.od || '—')} · OI ${esc(avc.av.oi || '—')}` : '—', avc ? fmt(avc.fecha) : ''),
+    it('Último registro', ld ? fmt(ld) : '—', ''),
+    it('Próximo control', cp ? fmt(cp.prox) : '—', cp ? (venc ? 'vencido · pedido el ' : 'pedido el ') + fmt(cp.fecha) : '', venc),
+    it('Vigilancia sistémica', ss ? esc(ss.estudio) : '—', ss ? `${fmt(ss.fecha)} · ${esc(ss.resultado || 'sin resultado')}${ss.prox ? ' · próximo ' + fmt(ss.prox) : ''}` : 'sin estudios cargados')
+  ];
+  return `<div class="card estado" style="margin-bottom:18px"><h2 style="margin:0 0 10px">Estado actual</h2><div class="dl">${items.join('')}</div></div>`
+}
 function tEvo(p) {
   const items = [...p.cons.map(o => ({ k: 'cons', o })), ...vivos(p.ecos).map(o => ({ k: 'eco', o })), ...p.trats.map(o => ({ k: 'trat', o })), ...vivos(p.evs).filter(e => e.val == 'Sí' && e.fecha).map(o => ({ k: 'ev', o }))].filter(x => !x.o._new && (S.filt == 'todo' || S.filt == x.k)).sort((a, b) => String(b.o.fecha).localeCompare(String(a.o.fecha)));
   const nw = S.edit && S.edit.startsWith('cons:') && p.cons.find(c => 'cons:' + c.id == S.edit && c._new);
@@ -150,7 +172,7 @@ function tEvo(p) {
   };
   const hasM = vmAll(p).length > 0;
   const ago = f => { if (!f || f > today()) return ''; const m = months(f, today()); return m >= 24 ? 'hace ' + Math.floor(m / 12) + ' años' : m >= 12 ? 'hace 1 año' : m > 1 ? 'hace ' + m + ' meses' : m == 1 ? 'hace 1 mes' : 'este mes' };
-  return `${hasM ? `<div class="card" style="margin-bottom:18px"><div class="sech"><h2>Evolución de las medidas</h2><div class="legend" style="margin:0"><span><i style="background:var(--pe)"></i>Altura</span><span><i style="background:#c9822b"></i>Base mayor</span><span><i style="background:#7a8b94"></i>Base menor</span></div><span class="sp"></span><a class="btn sm" href="${href(p, 'graficos')}">Ver gráficos completos</a></div><div class="fig" id="fig2" style="height:220px"><svg id="chart2"></svg></div></div>` : ''}<div class="row" style="margin-bottom:8px"><h2>Línea de tiempo</h2><span class="sp"></span>${[['todo', 'Todo'], ['cons', 'Consultas'], ['eco', 'Ecografías'], ['trat', 'Tratamientos'], ['ev', 'Eventos']].map(([k, l]) => `<button class="btn sm ${S.filt == k ? 'pri' : ''}" data-act="filt" data-f="${k}">${l}</button>`).join('')}</div>
+  return `${estado(p)}${hasM ? `<div class="card" style="margin-bottom:18px"><div class="sech"><h2>Evolución de las medidas</h2><div class="legend" style="margin:0"><span><i style="background:var(--pe)"></i>Altura</span><span><i style="background:#c9822b"></i>Base mayor</span><span><i style="background:#7a8b94"></i>Base menor</span></div><span class="sp"></span><a class="btn sm" href="${href(p, 'graficos')}">Ver gráficos completos</a></div><div class="fig" id="fig2" style="height:220px"><svg id="chart2"></svg></div></div>` : ''}<div class="row" style="margin-bottom:8px"><h2>Línea de tiempo</h2><span class="sp"></span>${[['todo', 'Todo'], ['cons', 'Consultas'], ['eco', 'Ecografías'], ['trat', 'Tratamientos'], ['ev', 'Eventos']].map(([k, l]) => `<button class="btn sm ${S.filt == k ? 'pri' : ''}" data-act="filt" data-f="${k}">${l}</button>`).join('')}</div>
   ${nw ? consForm(nw) : ''}<div class="tl">${items.map(x => `<div class="ev ${x.o.anulado ? 'anu' : ''}"><div class="dt">${fmt(x.o.fecha)}<small>${ago(x.o.fecha)}</small></div><div class="body">${body(x)}</div></div>`).join('') || '<div class="empty">Nada para mostrar con este filtro.</div>'}</div>`
 }
 
