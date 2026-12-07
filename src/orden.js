@@ -43,12 +43,16 @@ export function ordenDefaults(p) {
   }
 }
 
+/* Sin prepaga conocida: vacía o PARTICULAR (en Treelan, PARTICULAR muchas veces quiere decir que no se anotó la prepaga). */
+export const sinPrepaga = p => !p.cobertura || /^particular\b/i.test(p.cobertura.trim());
+
 export function ordenForm(p, o) {
   const d = ordenDefaults(p), v = { ...d, ...o };
   const falta = ['mail', 'cobertura', 'dni'].filter(k => !p[k]).map(k => ({ mail: 'mail', cobertura: 'cobertura', dni: 'DNI' }[k]));
   return `<div class="dlg" style="max-width:560px"><h2>Orden de hepatograma y ecografía hepática</h2>
   <p class="mut">${esc(full(p))} · HC ${esc(p.hc)}${p.cobertura ? ' · ' + esc(p.cobertura) : ''}</p>
   ${falta.length ? `<p class="note">Falta ${falta.join(', ')} en Datos del paciente. La orden sale igual, sin ese dato.</p>` : ''}
+  ${sinPrepaga(p) && p.cobertura ? '<p class="note">La cobertura dice PARTICULAR: si el paciente tiene prepaga, cargala en Datos del paciente antes de armar la orden.</p>' : ''}
   <div class="fld"><label for="orf">Firma</label><select id="orf">${Object.entries(MEDICOS).map(([k, m]) => `<option value="${k}" ${k == v.firm ? 'selected' : ''}>${esc(m.nombre)}</option>`).join('')}</select></div>
   <div class="fld"><label for="ord">Fecha</label><input type="date" id="ord" value="${esc(v.fecha)}"></div>
   <div class="fld"><label for="ori">Estudios que se piden (uno por renglón)</label><textarea id="ori" rows="3">${esc(v.items)}</textarea></div>
