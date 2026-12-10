@@ -2,7 +2,7 @@
 import './style.css';
 import { $, $$, DOCS, esc, fmt, fmtTs, today, tmpId, P, S, SP, TIPOS, EVT, PERDIDO, LABEL, isAdmin, full, lesion, href, P_, imgName, imgFolder, recLabel, parseName, avNum } from './state.js';
 import * as db from './db.js';
-import { vImp, leerArchivo, importar, deshacer, leerCoberturas, cargarCoberturas } from './importar.js';
+import { vImp, leerArchivo, importar, deshacer, leerCoberturas, cargarCoberturas, leerCorrecciones, aplicarCorrecciones } from './importar.js';
 import { ORD, MEDICOS, ordenForm, ordenPDF, ordenMail } from './orden.js';
 import { parseEvo } from './evolucion.js';
 import { faltan, avisos } from './validar.js';
@@ -395,7 +395,7 @@ const act = {
     box.innerHTML = `<p class="sm-t" style="margin:10px 0 4px">Completé: <b>${esc(r.ok.join(', ') || 'nada de la consulta')}</b>. El texto completo quedó en Observaciones.</p>${r.sist.length ? `<label style="display:flex;gap:8px;align-items:flex-start;font-weight:400;color:inherit;font-size:inherit;margin-top:6px"><input type="checkbox" id="evsist" checked style="width:auto;margin:3px 0 0;flex:none"><span>Al guardar, cargar también en Vigilancia sistémica:<br>${r.sist.map(x => `<b>${esc(x.estudio)}</b> (${esc(x.resultado)}): ${esc(x.detalle)}`).join('<br>')}</span></label>` : ''}`
   },
   async dbxconnect() { try { await db.dropboxIrAConectar() } catch (e) { say(e.message) } },
-  impgo() { importar() }, async impver() { location.hash = 'inicio'; await start() }, impundo(b) { deshacer(b.dataset.id) }, cobgo() { cargarCoberturas() },
+  impgo() { importar() }, async impver() { location.hash = 'inicio'; await start() }, impundo(b) { deshacer(b.dataset.id) }, cobgo() { cargarCoberturas() }, corrgo() { aplicarCorrecciones() },
   forgot() { vLogin('', 'reset') }, backlogin() { vLogin() }
 };
 document.addEventListener('click', e => {
@@ -425,6 +425,7 @@ document.addEventListener('change', async e => {
   if (t.id == 'upf') { addFiles(curCtx(), [...t.files]); return }
   if (t.id == 'impf' && t.files[0]) { leerArchivo(t.files[0]); return }
   if (t.id == 'cobf' && t.files[0]) { leerCoberturas(t.files[0]); return }
+  if (t.id == 'corrf' && t.files[0]) { leerCorrecciones(t.files[0]); return }
   if (t.id == 'tl' && S.nw) S.nw.tl = t.value;
   if (t.id == 'docf' && t.files[0] && c.p) { const f = t.files[0]; S.docNew = { pid: c.p.id, file: f, nombre: f.name.replace(/\.[^.]+$/, ''), ext: (f.name.match(/\.[^.]+$/) || [''])[0].toLowerCase() }; render(); return }
   if (t.id == 'ntc') { nwRead(); S.nw.conTrat = t.checked; render(); return }

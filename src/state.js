@@ -17,6 +17,8 @@ export const TIPOS = { rfg: 'Retinografía', eco: 'Ecografía', oct: 'OCT', foto
 export const SN = ['Sin dato', 'Sí', 'No'];
 export const PERDIDO = 'Fin de seguimiento';
 export const EVT = ['Recidiva', 'Metástasis', 'Enucleación', 'Retinopatía por radiación', 'Fallecimiento', PERDIDO];
+/* Diagnósticos de la lesión. Los cinco últimos se agregaron en 12-2026 (antes no se importaban de Access). */
+export const DX = ['Melanoma', 'Nevus', 'Nevus gigante', 'Melanocitoma', 'Hemangioma', 'Hemangioblastoma (VHL)', 'Tumor vasoproliferativo', 'Melanoma (dudoso)', 'Nevus (dudoso)'];
 export const NV = '<span class="chip">nuevo</span>';
 
 // P: pacientes con sus registros. S: estado de la interfaz.
@@ -34,7 +36,7 @@ export const isAdmin = () => S.me?.rol == 'admin';
    Se conservan todos los campos de Access; ro = texto original de Access, solo lectura. */
 export const SP = {
   pac: [['hc', 'Número de HC', 'text', 0, { req: 1 }], ['ape', 'Apellido'], ['nom', 'Nombres'], ['dni', 'DNI'], ['nac', 'Fecha de nacimiento', 'date'], ['sexo', 'Sexo', 'sel', ['Femenino', 'Masculino', 'Sin dato']], ['iris', 'Color de iris', 'sel', ['Marrón', 'Verde', 'Celeste', 'Sin dato']], ['mail', 'Mail'], ['cobertura', 'Cobertura'], ['estado', 'Estado de la HC', 'sel', ['Confirmada', 'Pendiente']], ['obs', 'Observaciones generales', 'area', 0, { full: 1 }], ['hcOrig', 'H# C# original (Access)', 'text', 0, { ro: 1 }], ['nomOrig', 'Nombre original (Access)', 'text', 0, { ro: 1 }], ['irisOrig', 'Color original (Access)', 'text', 0, { ro: 1 }]],
-  les: [['ojo', 'Ojo afectado', 'sel', ['OD', 'OI', 'AO']], ['dx', 'Diagnóstico', 'sel', ['Melanoma', 'Nevus', 'Melanoma (dudoso)', 'Nevus (dudoso)']], ['loc', 'Localización', 'sel', ['Coroides', 'Cuerpo ciliar', 'Iris']], ['merid', 'Meridiano'], ['fdx', 'Fecha de diagnóstico', 'date'], ['medico', 'Médico tratante', 'sel', DOCS], ['meridOrig', 'Meridiano original (Access)', 'text', 0, { ro: 1 }], ['motivoOrig', 'Motivo de cirugía (texto original)', 'area', 0, { ro: 1, full: 1 }]],
+  les: [['ojo', 'Ojo afectado', 'sel', ['OD', 'OI', 'AO']], ['dx', 'Diagnóstico', 'sel', DX], ['loc', 'Localización', 'sel', ['Coroides', 'Cuerpo ciliar', 'Iris', 'Retina', 'Nervio óptico']], ['merid', 'Meridiano'], ['fdx', 'Fecha de diagnóstico', 'date'], ['medico', 'Médico tratante', 'sel', DOCS], ['meridOrig', 'Meridiano original (Access)', 'text', 0, { ro: 1 }], ['motivoOrig', 'Motivo de cirugía (texto original)', 'area', 0, { ro: 1, full: 1 }]],
   trat: [['fecha', 'Fecha', 'date'], ['tipo', 'Tipo normalizado', 'sel', ['Placa I125', 'Placa Co60', 'TTT', 'Enucleación', 'PAAF', 'SA (sutura ajustable)', 'Otro']], ['proc', 'Cirugía (texto original)'], ['ojo', 'Ojo', 'sel', ['OD', 'OI', 'AO', 'Sin dato']], ['ojoOrig', 'Ojo original', 'text', 0, { ro: 1 }], ['deriv', 'Derivante (Origen)'], ['edad', 'Edad al tratamiento'], ['avIni', 'AV inicial'], ['avMax', 'AV máxima'], ['ttt', 'Sesiones TTT'], ['paaf', 'PAAF (texto)'], ['paafTipo', 'PAAF tipo celular', 'sel', ['', 'Fusiforme', 'Epitelioide', 'Mixto', 'No concluyente']], ['indEnucl', 'Indic Enucl'], ['result', 'Result'], ['complic', 'Complic', 'area'], ['observ', 'Observ', 'area'], ['idAccess', 'Id Access', 'text', 0, { ro: 1 }]],
   placa: [['isotopo', 'Isótopo', 'sel', ['', 'I-125', 'Co-60', 'Otro']], ['diam', 'Diámetro de placa (mm)', 'num'], ['modelo', 'Modelo de placa'], ['dApex', 'Dosis en ápex (Gy)', 'num'], ['dEsc', 'Dosis en esclera (Gy)', 'num'], ['horas', 'Tiempo de implante (h)', 'num'], ['fRetiro', 'Fecha de retiro', 'date'], ['fisico', 'Físico responsable']],
   med: [['fecha', 'Fecha', 'date'], ['alt', 'Altura (mm)', 'num'], ['bmay', 'Base mayor (mm)', 'num'], ['bmen', 'Base menor (mm)', 'num'], ['dno', 'Distancia al NO (mm)', 'num'], ['fuente', 'Fuente', 'sel', ['Tratamiento · inicial', 'Tratamiento · último control', 'Ecografía (extraída)', 'Carga manual']], ['texto', 'Texto de origen', 'area', 0, { ro: 1, full: 1 }]],
@@ -67,6 +69,10 @@ export function coms(m) {
   if (a >= 1 && (isNaN(b) || b >= 5)) return 'Pequeño'; return 'Menor a pequeño'
 }
 export const comsOf = (p, m) => m && lesion(p).dx == 'Melanoma' && lesion(p).loc != 'Iris' ? coms(m) : '';
+/* Lesión melanocítica (melanoma o nevus, también dudosos y nevus gigante) o sin diagnóstico todavía.
+   En los otros tumores (hemangioma, hemangioblastoma, vasoproliferativo, melanocitoma) no se muestran
+   COMS, factores de riesgo, hallazgos ecográficos de melanoma ni vigilancia de metástasis. */
+export const melanocitico = l => !l?.dx || /^(Melanoma|Nevus)/.test(l.dx);
 export const frCount = l => SP.fr.filter(f => l[f[0]] == 'Sí').length;
 export const evOf = (p, t) => p.evs.find(e => e.tipo == t && !e.anulado);
 export const isYes = (p, t) => evOf(p, t)?.val == 'Sí';

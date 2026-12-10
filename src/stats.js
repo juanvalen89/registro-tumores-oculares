@@ -1,5 +1,5 @@
 // Estadística: filtros, búsqueda por características, comparaciones, Kaplan-Meier y exportación.
-import { $, esc, fmt, pd, dec, months, age, norm, P, S, SP, EVT, DOCS, full, lesion, href, vivos, lastDate, firstTrat, vm, comsOf, frCount, isYes, evOf, med_, P_ } from './state.js';
+import { $, esc, fmt, pd, dec, months, age, norm, P, S, SP, EVT, DX, DOCS, full, lesion, href, vivos, lastDate, firstTrat, vm, comsOf, frCount, isYes, evOf, med_, P_ } from './state.js';
 
 function row(p) {
   const l = lesion(p), ms = vm(p), t = vivos(p.trats).filter(t => t.fecha).sort((a, b) => a.fecha.localeCompare(b.fecha))[0];
@@ -10,7 +10,23 @@ function row(p) {
   }
 }
 const BY = { dx: ['Diagnóstico', r => r.dx], loc: ['Localización', r => r.loc], tr: ['Tratamiento principal', r => r.tr], med: ['Médico tratante', r => r.med], sexo: ['Sexo', r => r.sexo], gEdad: ['Edad al diagnóstico', r => r.gEdad], ojo: ['Ojo', r => r.ojo], coms: ['Tamaño COMS inicial', r => r.coms], fr: ['Factores de riesgo presentes', r => r.fr] };
-const SYN = { 'liquido subretinal': ['liquido subretinal', 'fluido subretinal', 'dr seroso', 'lsr'], 'pigmento naranja': ['pigmento naranja', 'lipofuscina'], 'excavacion coroidea': ['excavacion coroidea', 'excavacion'], 'desprendimiento de retina': ['desprendimiento de retina', 'dr seroso', 'dr '], 'forma de hongo': ['forma de hongo', 'hongo', 'champinon'], 'extension extraescleral': ['extension extraescleral', 'extraescleral'], 'drusas': ['drusas'], 'vasos centinela': ['vasos centinela'], 'sintomas': ['sintomas', 'sintoma'] };
+const SYN = { 'liquido subretinal': ['liquido subretinal', 'fluido subretinal', 'dr seroso', 'lsr'], 'pigmento naranja': ['pigmento naranja', 'lipofuscina'], 'excavacion coroidea': ['excavacion coroidea', 'excavacion'], 'desprendimiento de retina': ['desprendimiento de retina', 'desprendimiento seroso', 'dr seroso', 'dr exudativo', 'dr total', 'drnr', /(?<![a-z0-9])(?<!(el|la|del|al|dra|dr) )dr(?![a-z0-9.#])/g], 'forma de hongo': ['forma de hongo', 'hongo', 'champinon'], 'extension extraescleral': ['extension extraescleral', 'extraescleral'], 'drusas': ['drusas'], 'vasos centinela': ['vasos centinela'], 'sintomas': ['sintomas', 'sintoma'] };
+/* Normaliza sin cambiar el largo del texto (para poder resaltar el fragmento original). */
+const nl = s => String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').replace(/[^\S\n]/g, ' ');
+const rx = a => a instanceof RegExp ? a : new RegExp('(?<![a-z0-9])' + a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+') + '(?![a-z0-9])', 'g');
+/* "DR" suelto es desprendimiento de retina, pero no "Dr.", "el Dr" ni "Dr Pérez" escrito así (nombre de un médico). */
+/* Negación: "sin LSR", "no se observa desprendimiento de retina", "DR ausente", "LSR (-)", "LSR: no".
+   Antes del hallazgo se mira la misma oración (hasta 60 caracteres); "con", "presenta", "pero"... cortan la negación,
+   y "sin cambios" o "sin crecimiento" no niegan lo que sigue. */
+const NEG_ANTES = /(?<![a-z])(sin|no|niega|ausencia de|descarta|descartado|negativo para|libre de)(?![a-z])(?![^.;\n]*?(?<![a-z])(con|presenta|presentan|aparece|aparecen|pero|aunque|aunq|salvo|excepto|aumento|nuevo|nueva|persiste|persisten)(?![a-z]))(?!\s+(cambios|modificaciones|variaciones|crecimiento|progresion|novedad)(?![a-z]))[^.;\n]*$/;
+const NEG_DESPUES = /^[\s:=]*(\(\s*-\s*\)|-(?![a-z0-9])|\bausentes?\b|\bnegativ[oa]s?\b|\bno\b|\bneg\b|\bdescartad[oa]s?\b|\bno se (observa|ve|evidencia)|\(no\))/;
+const negado = (n, i, len) => { const a = n.slice(Math.max(0, i - 60), i), b = n.slice(i + len, i + len + 25); return NEG_ANTES.test(a.slice(Math.max(a.lastIndexOf('.'), a.lastIndexOf(';'), a.lastIndexOf('\n')) + 1)) || NEG_DESPUES.test(b) };
+/* Primera mención afirmada del hallazgo en las fuentes del paciente. Las negadas no cuentan; si solo hay negadas, se informan aparte. */
+function busca(cp, t) {
+  const alts = (SYN[t] || [t]).map(rx); let neg = null;
+  for (const { c, n } of cp) for (const r of alts) { r.lastIndex = 0; let m; while ((m = r.exec(n))) { if (m[0] == 'dr' && c.t.substr(m.index, 2) == 'Dr') continue; if (!negado(n, m.index, m[0].length)) return { t, c, i: m.index, len: m[0].length }; neg = neg || { t, c, i: m.index, len: m[0].length, neg: 1 } } }
+  return neg
+}
 const FEATS = ['Pigmento naranja', 'Líquido subretinal', 'Espesor mayor a 2 mm', 'Síntomas', 'Excavación coroidea', 'Desprendimiento de retina', 'Forma de hongo', 'Extensión extraescleral', 'Drusas', 'Vasos centinela'];
 function corpus(p) {
   const out = [], add = (src, f, t) => { if (t) out.push({ src, f, t: String(t) }) };
@@ -23,13 +39,14 @@ function corpus(p) {
   vivos(p.trats).forEach(t => ['observ', 'result', 'complic', 'paaf'].forEach(k => add('Tratamiento', t.fecha, t[k])));
   add('Observaciones generales', '', p.obs); return out
 }
-function featHits(p, terms) { const cp = corpus(p).map(c => ({ c, n: norm(c.t) })); return terms.map(t => { const alts = SYN[t] || [t]; for (const { c, n } of cp) for (const a of alts) { const i = n.indexOf(a); if (i >= 0) return { t, c, i, len: a.length } } return null }) }
+function featHits(p, terms) { const cp = corpus(p).map(c => ({ c, n: nl(c.t) })); return terms.map(t => busca(cp, t)) }
 
 export function vStat() {
   const F = S.st;
   const terms = (F.q || '').split(/[,;]/).map(x => norm(x).trim()).filter(Boolean);
   const hits = Object.fromEntries(P.map(p => [p.id, terms.length ? featHits(p, terms) : []]));
-  const feat = p => !terms.length || (F.mode == 'o' ? hits[p.id].some(Boolean) : hits[p.id].every(Boolean));
+  const ok = h => h && !h.neg, feat = p => !terms.length || (F.mode == 'o' ? hits[p.id].some(ok) : hits[p.id].every(ok));
+  const nNeg = terms.length ? P.filter(p => !feat(p) && hits[p.id].some(h => h?.neg)).length : 0;
   const all = P.map(row), rows = all.filter(r => feat(r.p) && (!F.dx || r.dx == F.dx) && (!F.loc || r.loc == F.loc) && (!F.tr || r.tr == F.tr) && (!F.med || r.med == F.med) && (!F.y0 || r.year >= F.y0) && (!F.y1 || (r.year && r.year <= F.y1)));
   const n = rows.length, pc = k => n ? Math.round(rows.filter(r => r.ev[k]).length / n * 100) : 0, cnt = k => rows.filter(r => r.ev[k]).length;
   const sel = (k, l, opts) => `<div class="fld">${l ? `<label for="st-${k}">${l}</label>` : ''}<select id="st-${k}" data-act-ch="st" ${l ? '' : `aria-label="Agrupar por"`}>${opts.map(o => Array.isArray(o) ? o : [o, o]).map(([v, t]) => `<option value="${esc(v)}" ${F[k] == v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>`;
@@ -48,8 +65,8 @@ export function vStat() {
    <div class="search" style="margin:10px 0"><input id="stq" type="search" value="${esc(F.q || '')}" placeholder="pigmento naranja, líquido subretinal" aria-label="Características" autocomplete="off"></div>
    <div class="row">${FEATS.map(f => `<button class="btn sm ${on(f) ? 'pri' : ''}" data-act="feat" data-f="${esc(f)}">${esc(f)}</button>`).join('')}</div>
    ${terms.length > 1 ? `<div class="row" style="margin-top:10px"><span class="mut sm-t">Pacientes que tienen</span><button class="btn sm ${F.mode == 'o' ? '' : 'pri'}" data-act="fmode" data-f="y">todas</button><button class="btn sm ${F.mode == 'o' ? 'pri' : ''}" data-act="fmode" data-f="o">alguna</button></div>` : ''}
-   ${terms.length ? `<h3 style="margin:16px 0 4px">${n} ${n == 1 ? 'paciente' : 'pacientes'} con ${esc(terms.join(F.mode == 'o' ? ' o ' : ' y '))}</h3><p class="note" style="margin-top:0">Todos los números y gráficos de esta página se recalculan para este grupo.</p>
-   ${rows.slice(0, S.stMore || 20).map(r => `<a class="li" href="${href(r.p, 'evoluciones')}"><span class="d">${esc(r.p.hc)}</span><span><b>${esc(full(r.p))}</b> <span class="mut sm-t">${esc(r.dx)} ${esc(r.ojo)} · ${esc(r.tr)}</span>${hits[r.p.id].filter(Boolean).map(h => `<br><span class="sm-t"><span class="mut">${esc(h.c.src.trim())}${h.c.f ? ' ' + fmt(h.c.f) : ''}:</span> ${snip(h)}</span>`).join('')}</span></a>`).join('') || '<div class="empty">Ningún paciente reúne esas características con los filtros elegidos.</div>'}${n > (S.stMore || 20) ? `<div class="row" style="margin-top:8px"><span class="mut sm-t">Mostrando ${S.stMore || 20} de ${n}</span><button class="btn sm" data-act="stmore">Mostrar 20 más</button></div>` : ''}` : ''}</div>`;
+   ${terms.length ? `<h3 style="margin:16px 0 4px">${n} ${n == 1 ? 'paciente' : 'pacientes'} con ${esc(terms.join(F.mode == 'o' ? ' o ' : ' y '))}</h3><p class="note" style="margin-top:0">Todos los números y gráficos de esta página se recalculan para este grupo. Las menciones negadas ("sin LSR", "desprendimiento de retina ausente", "DR (-)") no cuentan.${nNeg ? ` ${nNeg} ${nNeg == 1 ? 'paciente más lo menciona' : 'pacientes más lo mencionan'} solo de forma negada y ${nNeg == 1 ? 'quedó' : 'quedaron'} afuera.` : ''}</p>
+   ${rows.slice(0, S.stMore || 20).map(r => `<a class="li" href="${href(r.p, 'evoluciones')}"><span class="d">${esc(r.p.hc)}</span><span><b>${esc(full(r.p))}</b> <span class="mut sm-t">${esc(r.dx)} ${esc(r.ojo)} · ${esc(r.tr)}</span>${hits[r.p.id].filter(ok).map(h => `<br><span class="sm-t"><span class="mut">${esc(h.c.src.trim())}${h.c.f ? ' ' + fmt(h.c.f) : ''}:</span> ${snip(h)}</span>`).join('')}</span></a>`).join('') || '<div class="empty">Ningún paciente reúne esas características con los filtros elegidos.</div>'}${n > (S.stMore || 20) ? `<div class="row" style="margin-top:8px"><span class="mut sm-t">Mostrando ${S.stMore || 20} de ${n}</span><button class="btn sm" data-act="stmore">Mostrar 20 más</button></div>` : ''}` : ''}</div>`;
   S.stRows = rows.map(r => r.p.id);
   const rk = rows.filter(r => r.dx == 'Melanoma'), KM = [['Enucleación', 'Conservación del ojo', 'var(--pe)'], ['Metástasis', 'Libre de metástasis', '#c9822b'], ['Fallecimiento', 'Sobrevida global', '#7a8b94']].map(([e, l, c]) => ({ l, c, ...km(rk, e) })); S.km = KM;
   const PAL = ['var(--pe)', '#c9822b', '#7a8b94', 'var(--co)', '#5fb3c4', '#8a6bb0', '#3d7a4f'];
@@ -65,7 +82,7 @@ export function vStat() {
    <div>${pg.map(([g, c], i) => `<div class="li" style="align-items:center"><i style="width:12px;height:12px;border-radius:3px;flex:none;background:${PAL[i % PAL.length]}"></i><span style="flex:1">${esc(g)}</span><span class="num">${c} · ${Math.round(c / n * 100)}%</span></div>`).join('')}</div></div>` : '<div class="empty">Sin datos.</div>'}</div></div>`;
   return `<div class="row"><h1>Estadística</h1><span class="sp"></span><button class="btn" data-act="xlsx">Descargar selección en Excel</button></div>
   <p class="mut">Se recalcula al cambiar cualquier filtro. Usa todo el padrón cargado en la base.</p><p class="note" id="csvmsg"></p>${featBox}
-  <div class="card" style="margin-top:14px"><div class="filters">${sel('dx', 'Diagnóstico', [['', 'Todos'], ...uniq(r => r.dx)])}${sel('loc', 'Localización', [['', 'Todas'], ...uniq(r => r.loc)])}${sel('tr', 'Tratamiento principal', [['', 'Todos'], ...uniq(r => r.tr)])}${sel('med', 'Médico tratante', [['', 'Todos'], ...new Set([...DOCS(), ...uniq(r => r.med)])])}${sel('y0', 'Diagnóstico desde', [['', 'Inicio'], ...years])}${sel('y1', 'Diagnóstico hasta', [['', 'Hoy'], ...years])}<div class="fld"><button class="btn" data-act="streset">Quitar filtros</button></div></div></div>
+  <div class="card" style="margin-top:14px"><div class="filters">${sel('dx', 'Diagnóstico', [['', 'Todos'], ...new Set([...DX, ...uniq(r => r.dx)])])}${sel('loc', 'Localización', [['', 'Todas'], ...uniq(r => r.loc)])}${sel('tr', 'Tratamiento principal', [['', 'Todos'], ...uniq(r => r.tr)])}${sel('med', 'Médico tratante', [['', 'Todos'], ...new Set([...DOCS(), ...uniq(r => r.med)])])}${sel('y0', 'Diagnóstico desde', [['', 'Inicio'], ...years])}${sel('y1', 'Diagnóstico hasta', [['', 'Hoy'], ...years])}<div class="fld"><button class="btn" data-act="streset">Quitar filtros</button></div></div></div>
   <div class="kpis"><div><b>${n}</b><span>pacientes</span></div><div><b>${rows.filter(r => r.tr != 'Sin tratamiento').length}</b><span>tratados</span></div><div><b>${edm ?? '—'}</b><span>edad mediana al diagnóstico</span></div><div><b>${segm ?? '—'}</b><span>meses de seguimiento (mediana)</span></div><div><b>${a0m == null ? '—' : dec(a0m.toFixed(1))}</b><span>mm de altura inicial (mediana)</span></div>
   ${EVT.map(e => `<div><b>${cnt(e)} <small style="font-size:15px;color:var(--mut)">${pc(e)}%</small></b><span>${e == 'Retinopatía por radiación' ? 'retinopatía por radiación' : e.toLowerCase()}</span></div>`).join('')}</div>
   ${charts}<div class="two"><div class="card"><h2>Pacientes por año de diagnóstico</h2>${yr.length ? `<div class="cols">${yc.map(c => `<div style="height:${c / ym * 100}%" title="${c}"><span>${yr.length > 20 ? '' : c || ''}</span></div>`).join('')}</div><div class="colx">${yr.map((y, i) => `<span>${i % Math.ceil(yr.length / 12) ? '' : yr.length > 8 ? "'" + y.slice(2) : y}</span>`).join('')}</div>` : '<div class="empty">Sin datos con estos filtros.</div>'}</div>
