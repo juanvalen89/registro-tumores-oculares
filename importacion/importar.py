@@ -17,7 +17,7 @@ from collections import defaultdict, Counter
 from datetime import date, datetime
 
 sys.path.insert(0, __file__.rsplit('/', 1)[0])
-from padron import leer, agrupar, padron, cir_tumoral, cir_tumoral_padron, eco_tumoral, eco_tokens, norm, nkey, hc_norm, surname
+from padron import leer, agrupar, padron, cir_tumoral, cir_tumoral_padron, eco_tumoral, eco_tokens, dx_otros, texto_dx, OTROS, norm, nkey, hc_norm, surname
 
 NS = uuid.UUID('5d0f1c9e-2a7b-4c43-9a51-6c1d2f0b7e11')
 uid = lambda *k: str(uuid.uuid5(NS, '|'.join(map(str, k))))
@@ -135,7 +135,10 @@ def extraer_medidas(txt):
 
 # ---------- eventos ----------
 EV_CAMPOS = [('Enucleacion', 'Enucleación'), ('Recidiva', 'Recidiva'), ('Metastasis', 'Metástasis'), ('RR', 'Retinopatía por radiación')]
-R_MUERTE = re.compile(r'\b(muere|muri[oó]|falleci\w*|[oó]bito)\b', re.I)
+# "fallece" (presente) también: antes solo se reconocía "falleció/fallecido".
+R_MUERTE = re.compile(r'\b(muere|muri[oó]|fallec\w*|[oó]bito)\b', re.I)
+# "Fallece x met? Viva 3/15": dudoso si hay "?" en la misma frase o dice que sigue viva.
+R_DUDA = re.compile(r'\?|\bviv[oa]\b', re.I)
 
 
 def estado_ev(t):
@@ -257,8 +260,22 @@ def main(carpeta, salida):
         teco = [r for r in ecos if eco_tumoral(r)]
         toks = set().union(*[eco_tokens(r) for r in teco]) if teco else set()
         mot = ' '.join(r['Motivo de cirugía'] for r in tum).lower()
-        if any(cir_tumoral_padron(r) for r in cirs) and (re.search(r'melan|\bml\b|mmc', mot) or any('placa' in r['Cirugía'].lower() for r in tum)):
+        otros = Counter()  # dx de OTROS -> [veces, veces con '?']
+        dud = Counter()
+        for t_, r_ in filas:
+            for d_, q_ in dx_otros(t_, r_):
+                otros[d_] += 1
+                dud[d_] += q_
+        prio = [d_ for d_, _ in OTROS if d_ in otros]
+        tratado_ml = any(cir_tumoral_padron(r) for r in cirs) and (re.search(r'melan|\bml\b|mmc', mot) or any('placa' in r['Cirugía'].lower() for r in tum))
+        if tratado_ml:
             dx = 'Melanoma'
+        elif prio:
+            dx = prio[0] + (' (dudoso)' if dud[prio[0]] == otros[prio[0]] else '')
+            if len(prio) > 1:
+                revision.append(dict(txt='Access nombra más de un diagnóstico para este paciente; se eligió el primero', a=' / '.join(prio), b=f'Diagnóstico cargado: {dx}', datos={'paciente_id': pid}))
+            elif prio[0] == 'Hemangioblastoma (VHL)' and not any(re.search(r'vhl|hemangioblast|hippel', texto_dx(t_, r_)) for t_, r_ in filas):
+                revision.append(dict(txt='Access dice "hemangioma capilar" (de retina): se cargó como hemangioblastoma', a='Hemangioma capilar', b=f'Diagnóstico cargado: {dx}', datos={'paciente_id': pid}))
         elif toks & {'ml', 'melanoma'}:
             dx = 'Melanoma'
         elif re.search(r'nev', mot) or toks & {'ne', 'nevus'}:
@@ -271,6 +288,11 @@ def main(carpeta, salida):
             dx = None
         txt_loc = mot + ' ' + ' '.join(r['Cirugía'] for r in tum).lower()
         loc = 'Iris' if 'iris' in txt_loc else 'Cuerpo ciliar' if re.search(r'cuerpo ciliar|\bcc\b|ciliar', txt_loc) else 'Coroides' if re.search(r'coroid|mmc', txt_loc) else None
+        if prio and not tratado_ml and not loc:
+            # otros tumores: localización solo si Access la escribe ("de retina", "coroideo", "parapapilar")
+            t_dx = ' '.join(texto_dx(t_, r_) for t_, r_ in filas if dx_otros(t_, r_))
+            loc = 'Retina' if re.search(r'(?<!desprendimiento )de (la )?retina|retinal', t_dx) else 'Nervio óptico' if re.search(r'papil|nervio [oó]ptico', t_dx) else \
+                'Coroides' if re.search(r'coroid', t_dx) else 'Iris' if 'iris' in t_dx else 'Cuerpo ciliar' if re.search(r'cuerpo ciliar|ciliar', t_dx) else None
         ojos = Counter(ojo(r['Ojo']) for r in tum if ojo(r['Ojo']) != 'Sin dato') or Counter(ojo(r['Ojo']) for r in teco if ojo(r['Ojo']) != 'Sin dato')
         oj = ('AO' if len(ojos) > 1 and not tum else ojos.most_common(1)[0][0]) if ojos else None
         merids = [r['Meridiano'].strip() for r in tum if r['Meridiano'].strip()]
@@ -405,12 +427,13 @@ def main(carpeta, salida):
             fe, exacta = None, True
             for x in muertes:
                 m = R_MUERTE.search(x)
-                fe, exacta = fecha_texto(x[m.start():m.end() + 15])
+                fe, exacta = fecha_texto(re.split(r'[.;]\s', x[m.start():])[0][:60])  # la fecha que sigue, en la misma frase
                 if not fe:
                     fe, exacta = fecha_texto(x[max(0, m.start() - 10):m.start()])
                 if fe:
                     break
-            dudoso = all('?' in x[R_MUERTE.search(x).start():R_MUERTE.search(x).end() + 3] for x in muertes)
+            dudoso = all(R_DUDA.search(re.split(r'[.;]', x[R_MUERTE.search(x).start():])[0][:40]) or re.search(r'\bviv[oa]\b', x, re.I) for x in muertes)
+            fe = None if dudoso else fe
             evs['Fallecimiento'] = dict(tipo='Fallecimiento', val='Sin dato' if dudoso else 'Sí', fecha=fe,
                                         detalle='Fecha aproximada: Access solo da mes o año' if fe and not exacta else None, orig=' | '.join(dict.fromkeys(muertes)))
         for tipo, e in evs.items():

@@ -14,7 +14,7 @@ const SYN = { 'liquido subretinal': ['liquido subretinal', 'fluido subretinal', 
 /* Normaliza sin cambiar el largo del texto (para poder resaltar el fragmento original). */
 const nl = s => String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').replace(/[^\S\n]/g, ' ');
 const rx = a => a instanceof RegExp ? a : new RegExp('(?<![a-z0-9])' + a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+') + '(?![a-z0-9])', 'g');
-/* "DR" suelto es desprendimiento de retina, pero no "Dr." ni "el Dr" (nombre de un médico). */
+/* "DR" suelto es desprendimiento de retina, pero no "Dr.", "el Dr" ni "Dr Pérez" escrito así (nombre de un médico). */
 /* Negación: "sin LSR", "no se observa desprendimiento de retina", "DR ausente", "LSR (-)", "LSR: no".
    Antes del hallazgo se mira la misma oración (hasta 60 caracteres); "con", "presenta", "pero"... cortan la negación,
    y "sin cambios" o "sin crecimiento" no niegan lo que sigue. */
@@ -24,7 +24,7 @@ const negado = (n, i, len) => { const a = n.slice(Math.max(0, i - 60), i), b = n
 /* Primera mención afirmada del hallazgo en las fuentes del paciente. Las negadas no cuentan; si solo hay negadas, se informan aparte. */
 function busca(cp, t) {
   const alts = (SYN[t] || [t]).map(rx); let neg = null;
-  for (const { c, n } of cp) for (const r of alts) { r.lastIndex = 0; let m; while ((m = r.exec(n))) { if (!negado(n, m.index, m[0].length)) return { t, c, i: m.index, len: m[0].length }; neg = neg || { t, c, i: m.index, len: m[0].length, neg: 1 } } }
+  for (const { c, n } of cp) for (const r of alts) { r.lastIndex = 0; let m; while ((m = r.exec(n))) { if (m[0] == 'dr' && c.t.substr(m.index, 2) == 'Dr') continue; if (!negado(n, m.index, m[0].length)) return { t, c, i: m.index, len: m[0].length }; neg = neg || { t, c, i: m.index, len: m[0].length, neg: 1 } } }
   return neg
 }
 const FEATS = ['Pigmento naranja', 'Líquido subretinal', 'Espesor mayor a 2 mm', 'Síntomas', 'Excavación coroidea', 'Desprendimiento de retina', 'Forma de hongo', 'Extensión extraescleral', 'Drusas', 'Vasos centinela'];

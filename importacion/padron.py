@@ -8,6 +8,14 @@ from collections import defaultdict, Counter
 EXCL = r'conj|hemangi|metást|metast|rtb|carcin|adenocarc|vasoprolif|espinocel'
 ECO_TOK = {'ml', 'ml?', 'ne', 'ne?', 'nevus', 'melanoma'}
 TRAT_TUM = r'placa|ttt|enucl|paaf|biops|no touch|resecc|extirp'
+# Otros tumores intraoculares que se agregaron al registro en 12-2026 (antes quedaban afuera).
+# Se buscan solo en Códigos (Ecografía) y en Motivo de cirugía + Cirugía, nunca en el texto del informe.
+# En orden de prioridad: si un paciente tiene más de uno, manda el primero (y queda en Revisión).
+OTROS = [('Hemangioblastoma (VHL)', r'\bvhl\b|hemangioblast|von hippel|hemangioma capilar'),
+         ('Tumor vasoproliferativo', r'vasoprolif|\bvp\b'),
+         ('Nevus gigante', r'\b(ne|nevus|nevo)\s*gigante'),
+         ('Melanocitoma', r'melanocitoma'),
+         ('Hemangioma', r'hemangiom|\bhc\b|sturge')]
 
 
 def norm(s):
@@ -55,9 +63,26 @@ def cir_tumoral_padron(r):
     return 'placa' in c or bool(re.search(r'melan|\bml\b|mmc|nev', m))
 
 
+def texto_dx(t, r):
+    return (r['Códigos'] if t == 'eco' else r['Motivo de cirugía'] + ' ' + r['Cirugía']).lower()
+
+
+def dx_otros(t, r):
+    """Diagnósticos de OTROS que nombra la fila: [(dx, dudoso)]. Dudoso = escrito con '?' ('hc?')."""
+    s = texto_dx(t, r)
+    if 'conj' in s:
+        return []
+    out = []
+    for dx, pat in OTROS:
+        ms = list(re.finditer(pat, s))
+        if ms:
+            out.append((dx, all(s[m.end():m.end() + 2].strip().startswith('?') for m in ms)))
+    return out
+
+
 def cir_tumoral(r):
     """Cirugía del paciente del padrón que se muestra como tratamiento del tumor."""
-    if cir_tumoral_padron(r):
+    if cir_tumoral_padron(r) or dx_otros('cir', r):
         return True
     c, m = r['Cirugía'].lower(), r['Motivo de cirugía'].lower()
     if re.search(EXCL, c) or re.search(EXCL, m) or re.search(r'mnv|mdre|gnv|glauc|hemang|coats|rop', m):
@@ -72,7 +97,7 @@ def eco_tokens(r):
 def eco_tumoral(r):
     if re.search(r'conj', r['Códigos'].lower()):
         return False
-    return bool(eco_tokens(r) & ECO_TOK)
+    return bool(eco_tokens(r) & ECO_TOK) or bool(dx_otros('eco', r))
 
 
 def agrupar(cir, eco):
@@ -102,7 +127,7 @@ def agrupar(cir, eco):
 
 def padron(grupos):
     return {k: v for k, v in grupos.items()
-            if any((t == 'cir' and cir_tumoral_padron(r)) or (t == 'eco' and eco_tumoral(r)) for t, r in v)}
+            if any((t == 'cir' and (cir_tumoral_padron(r) or dx_otros('cir', r))) or (t == 'eco' and eco_tumoral(r)) for t, r in v)}
 
 
 if __name__ == '__main__':
