@@ -69,6 +69,10 @@ export function coms(m) {
   if (a >= 1 && (isNaN(b) || b >= 5)) return 'Pequeño'; return 'Menor a pequeño'
 }
 export const comsOf = (p, m) => m && lesion(p).dx == 'Melanoma' && lesion(p).loc != 'Iris' ? coms(m) : '';
+/* Lesión melanocítica (melanoma o nevus, también dudosos y nevus gigante) o sin diagnóstico todavía.
+   En los otros tumores (hemangioma, hemangioblastoma, vasoproliferativo, melanocitoma) no se muestran
+   COMS, factores de riesgo, hallazgos ecográficos de melanoma ni vigilancia de metástasis. */
+export const melanocitico = l => !l?.dx || /^(Melanoma|Nevus)/.test(l.dx);
 export const frCount = l => SP.fr.filter(f => l[f[0]] == 'Sí').length;
 export const evOf = (p, t) => p.evs.find(e => e.tipo == t && !e.anulado);
 export const isYes = (p, t) => evOf(p, t)?.val == 'Sí';
