@@ -17,10 +17,10 @@ const rx = a => a instanceof RegExp ? a : new RegExp('(?<![a-z0-9])' + a.replace
 /* "DR" suelto es desprendimiento de retina, pero no "Dr.", "el Dr" ni "Dr Pérez" escrito así (nombre de un médico). */
 /* Negación: "sin LSR", "no se observa desprendimiento de retina", "DR ausente", "LSR (-)", "LSR: no".
    Antes del hallazgo se mira la misma oración (hasta 60 caracteres); "con", "presenta", "pero"... cortan la negación,
-   y "sin cambios" o "sin crecimiento" no niegan lo que sigue. */
+   y "sin cambios" o "sin crecimiento" no niegan lo que sigue (pero "no presenta X" sí niega X). */
 const NEG_ANTES = /(?<![a-z])(sin|no|niega|ausencia de|descarta|descartado|negativo para|libre de)(?![a-z])(?![^.;\n]*?(?<![a-z])(con|presenta|presentan|aparece|aparecen|pero|aunque|aunq|salvo|excepto|aumento|nuevo|nueva|persiste|persisten)(?![a-z]))(?!\s+(cambios|modificaciones|variaciones|crecimiento|progresion|novedad)(?![a-z]))[^.;\n]*$/;
 const NEG_DESPUES = /^[\s:=]*(\(\s*-\s*\)|-(?![a-z0-9])|\bausentes?\b|\bnegativ[oa]s?\b|\bno\b|\bneg\b|\bdescartad[oa]s?\b|\bno se (observa|ve|evidencia)|\(no\))/;
-const negado = (n, i, len) => { const a = n.slice(Math.max(0, i - 60), i), b = n.slice(i + len, i + len + 25); return NEG_ANTES.test(a.slice(Math.max(a.lastIndexOf('.'), a.lastIndexOf(';'), a.lastIndexOf('\n')) + 1)) || NEG_DESPUES.test(b) };
+const negado = (n, i, len) => { const a = n.slice(Math.max(0, i - 60), i).replace(/(?<![a-z])no (se )?(presentan?|aparecen?|persisten?)(?![a-z])/g, 'no observa'), b = n.slice(i + len, i + len + 25); return NEG_ANTES.test(a.slice(Math.max(a.lastIndexOf('.'), a.lastIndexOf(';'), a.lastIndexOf('\n')) + 1)) || NEG_DESPUES.test(b) };
 /* Primera mención afirmada del hallazgo en las fuentes del paciente. Las negadas no cuentan; si solo hay negadas, se informan aparte. */
 function busca(cp, t) {
   const alts = (SYN[t] || [t]).map(rx); let neg = null;
